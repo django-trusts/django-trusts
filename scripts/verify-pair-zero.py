@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Matrix B: django-trusts 1.0.0rc1 + exact Zero candidate.
+"""Matrix B: django-trusts 1.1.0b1 + exact Zero candidate.
 
 Requires ZERO_CHECKOUT (django-trusts-zero at the exact Zero candidate
 ``6790eafa582044c0b74fbea65a1de3618456b4f1``) and an

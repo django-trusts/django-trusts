@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Companion wheel isolation: django-trusts 1.0.0rc1 + exact Zero candidate.
+"""Companion wheel isolation: django-trusts 1.1.0b1 + exact Zero candidate.
 
 Proves Zero RECORD does not own trusts/__init__.py or trusts/apps.py,
 and that both companion layouts work:
