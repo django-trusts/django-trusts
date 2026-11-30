@@ -24,7 +24,7 @@ from tests.support import (
 from trusts.backends import TrustModelBackendMixin
 from trusts.errors import TrustsConfigurationError
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersMixin,
 )
@@ -82,7 +82,7 @@ class AlongConditionTest(TransactionTestCase):
         super().setUp()
         User = get_user_model()
 
-        class NodeQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NodeQuerySet(PermittedQuerySet):
             pass
 
         class Node(PermittedUsersMixin, models.Model):
@@ -101,7 +101,7 @@ class AlongConditionTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'acond_node'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -209,7 +209,7 @@ class AlongConditionTest(TransactionTestCase):
             with self.assertNumQueries(1):
                 permitted = set(
                     self.Sheet.objects.permitted(
-                        self.code, user,
+                        user, self.code,
                     ).values_list('title', flat=True),
                 )
             self.assertEqual(permitted, want)
@@ -241,7 +241,7 @@ class AlongConditionTest(TransactionTestCase):
                 nodes = set(listed.values_list('title', flat=True))
             self.assertEqual(nodes, want)
             compiled = str(
-                self.Sheet.objects.permitted(self.code, user).query,
+                self.Sheet.objects.permitted(user, self.code).query,
             )
         self.assertIn('WITH RECURSIVE', compiled.upper())
         self.assertNotIn('IS NOT TRUE', compiled.upper())
@@ -450,7 +450,7 @@ class ViaConditionTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'acond_team'
 
-        class JobQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class JobQuerySet(PermittedQuerySet):
             pass
 
         class Job(PermittedUsersMixin, models.Model):
@@ -586,7 +586,7 @@ class AlongContainsTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'acond_tag'
 
-        class NodeQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NodeQuerySet(PermittedQuerySet):
             pass
 
         class Node(PermittedUsersMixin, models.Model):
@@ -632,7 +632,7 @@ class AlongContainsTest(TransactionTestCase):
             )
             with _listed(handle):
                 held = set(
-                    Node.objects.permitted(code, alice).values_list(
+                    Node.objects.permitted(alice, code).values_list(
                         'title', flat=True,
                     )
                 )
@@ -641,7 +641,7 @@ class AlongContainsTest(TransactionTestCase):
             leaf.tags.add(kept)
             with _listed(handle):
                 held = set(
-                    Node.objects.permitted(code, alice).values_list(
+                    Node.objects.permitted(alice, code).values_list(
                         'title', flat=True,
                     )
                 )
@@ -649,7 +649,7 @@ class AlongContainsTest(TransactionTestCase):
             child.tags.clear()
             with _listed(handle):
                 held = set(
-                    Node.objects.permitted(code, alice).values_list(
+                    Node.objects.permitted(alice, code).values_list(
                         'title', flat=True,
                     )
                 )
@@ -665,7 +665,7 @@ class AlongContainsTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'acond_nest_tag'
 
-        class NodeQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NodeQuerySet(PermittedQuerySet):
             pass
 
         class Node(PermittedUsersMixin, models.Model):
@@ -716,7 +716,7 @@ class AlongContainsTest(TransactionTestCase):
             def held():
                 with _listed(handle):
                     return set(
-                        Node.objects.permitted(code, alice).values_list(
+                        Node.objects.permitted(alice, code).values_list(
                             'title', flat=True,
                         )
                     )
@@ -826,7 +826,7 @@ class MembershipIdentityTest(TransactionTestCase):
             ),
         )
 
-        class NodeQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NodeQuerySet(PermittedQuerySet):
             pass
 
         class Node(PermittedUsersMixin, models.Model):
@@ -887,7 +887,7 @@ class MembershipIdentityTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'mem_seal'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -1026,7 +1026,7 @@ class MembershipIdentityTest(TransactionTestCase):
     def _titles(self, handle, user, *, group=False):
         with _listed(handle):
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('title', flat=True))
             forward = {
                 sheet.title: user.has_perm(self.code, sheet)

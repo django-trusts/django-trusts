@@ -42,7 +42,7 @@ log.
   and [#279].
 
 - **Permitted content querysets.**
-  `QuerySet.permitted(permission, user, conditions=())` lazily filters an
+  `QuerySet.permitted(user, permission, conditions=())` lazily filters an
   application queryset before pagination. See the
   [user guide](index.rst) and [#271].
 

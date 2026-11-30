@@ -118,7 +118,7 @@ class Issue300BooleanFieldTest(KernelHostRequiredMixin, TestCase):
         content_type = ContentType.objects.get_for_model(Document)
         permission, _created = Permission.objects.get_or_create(content_type=content_type, codename='change_document', defaults={'name': 'Can change document'})
         with self.assertNumQueries(0):
-            self.assertEqual(list(Document.objects.authorized(Authenticated(), permission)), [])
+            self.assertEqual(list(Document.objects.permitted(Authenticated(), permission)), [])
         handle = _document_handle()
         content = GuideDocument(title='note-300', pk=1)
         self.assertIsNone(granted(built_catalog(handle), content, None, permission))

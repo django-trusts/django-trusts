@@ -26,7 +26,7 @@ from tests.support import (
 )
 from trusts.errors import TrustsConfigurationError
 from trusts.decorators import permission_required
-from trusts.models import AuthorizedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
+from trusts.models import PermittedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
 
 
 def _request(user):
@@ -561,7 +561,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
 
     def _agree_user(self, handle, user, allowed_cabinets, *, skip_is_active=False):
         with _listed(handle):
-            authorized = set(AuthorizedQuerySet(self.Sheet).authorized(
+            authorized = set(PermittedQuerySet(self.Sheet).permitted(
                 user, self.change, skip_is_active=skip_is_active,
             ).values_list('pk', flat=True))
             for cabinet in (self.root, self.child, self.past, self.beyond):
@@ -732,7 +732,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
             )
             with _listed(handle):
                 with self.assertRaises(TrustsConfigurationError):
-                    AuthorizedQuerySet(Attachment).authorized(
+                    PermittedQuerySet(Attachment).permitted(
                         self.delegate, change,
                     )
                 with self.assertRaises(TrustsConfigurationError):
@@ -858,7 +858,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
                 delegate=self.delegate, sponsor=self.sponsor, office=office,
             )
             with _listed(handle):
-                authorized = set(AuthorizedQuerySet(AncSheet).authorized(
+                authorized = set(PermittedQuerySet(AncSheet).permitted(
                     self.delegate, change,
                 ).values_list('pk', flat=True))
             self.assertEqual(authorized, {sheets[root.pk].pk})
@@ -977,7 +977,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
                 delegate=self.delegate, sponsor=self.sponsor, office=office,
             )
             with _listed(handle):
-                authorized = set(AuthorizedQuerySet(WalkSheet).authorized(
+                authorized = set(PermittedQuerySet(WalkSheet).permitted(
                     self.delegate, change,
                 ).values_list('pk', flat=True))
                 permitted = set(sheets[root.pk].get_permitted_users(
@@ -1012,7 +1012,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
                 along=('office__cabinets__parent', 1),
             )
             with _listed(both):
-                both_sheets = set(AuthorizedQuerySet(WalkSheet).authorized(
+                both_sheets = set(PermittedQuerySet(WalkSheet).permitted(
                     self.delegate, change,
                 ).values_list('pk', flat=True))
             self.assertEqual(
@@ -1115,7 +1115,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
             )
             with _listed(handle):
                 with self.assertRaises(TrustsConfigurationError):
-                    list(AuthorizedQuerySet(Payload).authorized(
+                    list(PermittedQuerySet(Payload).permitted(
                         self.delegate, change,
                     ))
             for model in (Folder, Row):
@@ -1152,7 +1152,7 @@ class AlongSurfaceAgreementTest(TransactionTestCase):
         super().setUp()
         self.User = get_user_model()
 
-        class TrustQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TrustQuerySet(PermittedQuerySet):
             pass
 
         class Trust(PermittedUsersMixin, models.Model):

@@ -617,7 +617,7 @@ class Catalog(object):
         return model._meta.concrete_model._default_manager.filter(compiled)
 
     def _question_named_filter_grant(self, model, code, user, permission):
-        """``.permitted(code, user, conditions=(name,))`` for this catalog.
+        """``.permitted(user, code, conditions=(name,))`` for this catalog.
 
         ``permission`` is a codename string or a permission row. One name.
         Several names are the AND of these single statements.

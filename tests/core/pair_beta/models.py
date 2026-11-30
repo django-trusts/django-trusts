@@ -1,9 +1,9 @@
 from django.db import models
 
-from trusts.models import AuthorizedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
+from trusts.models import PermittedQuerySet, PermittedUsersMixin
 
 
-class RowQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+class RowQuerySet(PermittedQuerySet):
     pass
 
 

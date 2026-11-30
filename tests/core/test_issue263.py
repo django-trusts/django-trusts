@@ -21,7 +21,7 @@ from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.models import AuthorizedManager, PermittedUsersManagerMixin, PermittedUsersMixin
+from trusts.models import PermittedManager, PermittedUsersManagerMixin, PermittedUsersMixin
 from tests.support import (
     render_configured_policy,
     listed_relationship,
@@ -80,7 +80,7 @@ def _collection_models():
     class Repository(PermittedUsersMixin, models.Model):
         organization = models.ForeignKey(Organization, related_name='repositories', on_delete=models.CASCADE)
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -372,7 +372,7 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
 
     def _authorized(self, handle, user, permission, *, skip_is_active=False):
         with listed_relationship((handle,)):
-            return list(self.Repository.objects.authorized(user, permission, skip_is_active=skip_is_active).order_by('pk'))
+            return list(self.Repository.objects.permitted(user, permission, skip_is_active=skip_is_active).order_by('pk'))
 
     def _assert_unique(self, rows, expected):
         pks = _pks(rows)
@@ -426,7 +426,7 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
 
     def _authorized_qs(self, handle, user, permission):
         with listed_relationship((handle,)):
-            return self.Repository.objects.authorized(user, permission)
+            return self.Repository.objects.permitted(user, permission)
 
     def test_prefixed_access_does_not_cross_members_or_permissions(self):
         handle = self.access_handle

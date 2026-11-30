@@ -185,14 +185,14 @@ class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.assertIsNone(pred_host)
         self.assertIsNotNone(pred_doc)
         self.assertEqual(_pks(qs.filter(pred_doc)), {self.doc_a.pk})
-        permitted = Document.objects.authorized(self.alice, self.change)
+        permitted = Document.objects.permitted(self.alice, self.change)
         self.assertIsInstance(permitted, QuerySet)
         self.assertIsNone(permitted._result_cache)
         with self.assertNumQueries(1):
             self.assertEqual(_pks(permitted), {self.doc_a.pk})
 
     def test_grant_through_neither(self):
-        self.assertFalse(Document.objects.authorized(self.bob, self.change).exists())
+        self.assertFalse(Document.objects.permitted(self.bob, self.change).exists())
 
     def test_aggregate_ors_both_complete_proofs_in_one_statement(self):
         isolated = compiler()
@@ -225,7 +225,7 @@ class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.assertTrue(self.document.plan_for(Document).records)
         self.assertFalse(self.document.plan_for(Organization).records)
         self.assertFalse(self.host.plan_for(Document).records)
-        self.assertEqual(_pks(Document.objects.authorized(self.alice, self.change)), {self.doc_a.pk})
+        self.assertEqual(_pks(Document.objects.permitted(self.alice, self.change)), {self.doc_a.pk})
         self.assertFalse(Organization.objects.all().none().exists())
 
 class CompilerIsolationTest(KernelHostRequiredMixin, TestCase):

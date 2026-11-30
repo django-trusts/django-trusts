@@ -100,8 +100,7 @@ is acceptance evidence for review. It is not another public API.
 
 - `user.has_perm(permission, obj)` and the backend `has_perm`
 - `user.get_all_permissions(obj)` and `user.get_group_permissions(obj)`
-- `queryset.permitted(permission, user, conditions=(), backend=None, **skip_flags)`
-- `queryset.authorized(user, permission, extra_q=None, backend=None, **skip_flags)` (still separate; not folded into `.permitted()`)
+- `queryset.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_flags)`
 - catalog `filter_permitted(queryset, user, permission, **skip_flags)`
 - `filter_by_permitted_content(queryset, user, permission, *, content, ...)`
 - `content.get_permitted_users(perm)` and `User.objects.permitted(content, perm)`

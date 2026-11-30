@@ -25,10 +25,7 @@ from tests.myapp.models import Document, DocumentGrant
 from trusts.decorators import filter_by_permitted_content
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.models import (
-    AuthorizedManagerMixin,
-    AuthorizedQuerySet,
-)
+from trusts.models import PermittedQuerySet
 
 
 def _pks(qs):
@@ -170,52 +167,76 @@ class AuthorizedQuerySetLiveTest(TestCase):
             document=self.doc_a, user=self.alice, permission=self.change,
         )
 
-    def test_manager_mixin_preserves_application_manager_behavior(self):
-        class DocumentManager(AuthorizedManagerMixin, models.Manager):
+    def test_hand_written_manager_forwards_backend(self):
+        class DocumentManager(models.Manager):
             def application_method(self):
                 return 'application-owned'
 
             def get_queryset(self):
-                return AuthorizedQuerySet(Document, using=self._db)
+                return PermittedQuerySet(Document, using=self._db)
+
+            def permitted(self, user, permission, conditions=(), *,
+                          extra_q=None, backend=None, **skip_flags):
+                return self.get_queryset().permitted(
+                    user, permission, conditions,
+                    extra_q=extra_q, backend=backend, **skip_flags,
+                )
 
         manager = DocumentManager()
         manager.model = Document
         bound = manager.db_manager(Document.objects.db)
         self.assertEqual(bound.application_method(), 'application-owned')
         self.assertEqual(
-            _pks(bound.authorized(self.alice, self.change)),
-            _pks(Document.objects.all().authorized(self.alice, self.change)),
+            _pks(bound.permitted(self.alice, self.change)),
+            _pks(Document.objects.all().permitted(self.alice, self.change)),
         )
         narrowed = Q(pk=self.doc_a.pk)
         self.assertEqual(
-            _pks(bound.authorized(self.alice, self.change, extra_q=narrowed)),
+            _pks(bound.permitted(self.alice, self.change, extra_q=narrowed)),
+            {self.doc_a.pk},
+        )
+        self.assertEqual(
+            _pks(bound.permitted(
+                self.alice, self.change,
+                backend='tests.myapp.backends.DocumentBackend',
+            )),
+            {self.doc_a.pk},
+        )
+        self.assertEqual(
+            _pks(bound.permitted(
+                self.alice, self.change,
+                backend='tests.kernel_host.backends.HostTrustModelBackend',
+            )),
+            set(),
+        )
+
+    def test_malformed_permission_is_zero_sql_empty(self):
+        qs = PermittedQuerySet(Document)
+        with self.assertNumQueries(0):
+            self.assertEqual(list(qs.permitted(self.alice, 'change_document')), [])
+            self.assertEqual(list(qs.permitted(self.alice, None)), [])
+        self.assertEqual(
+            _pks(qs.permitted(self.alice, 'myapp.change_document')),
             {self.doc_a.pk},
         )
 
-    def test_wrong_permission_type_is_zero_sql_configuration_error(self):
-        qs = AuthorizedQuerySet(Document)
-        with self.assertNumQueries(0):
-            self.assertEqual(list(qs.authorized(self.alice, 'change_document')), [])
-            self.assertEqual(list(qs.authorized(self.alice, 'myapp.change_document')), [])
-            self.assertEqual(list(qs.authorized(self.alice, None)), [])
-
     def test_instance_filter_matches_grant_and_stays_lazy(self):
-        qs = Document.objects.authorized(self.alice, self.change)
+        qs = Document.objects.permitted(self.alice, self.change)
         self.assertIsInstance(qs, QuerySet)
         self.assertIsNone(qs._result_cache)
         with self.assertNumQueries(1):
             pks = _pks(qs)
         self.assertEqual(pks, {self.doc_a.pk})
         self.assertNotIn(self.doc_b.pk, pks)
-        self.assertFalse(Document.objects.authorized(self.bob, self.change).exists())
+        self.assertFalse(Document.objects.permitted(self.bob, self.change).exists())
 
     def test_inactive_user_is_empty_unless_auditing(self):
         self.alice.is_active = False
         self.alice.save()
         with self.assertNumQueries(1):
-            denied = Document.objects.authorized(self.alice, self.change)
+            denied = Document.objects.permitted(self.alice, self.change)
             self.assertFalse(denied.exists())
-        audited = Document.objects.authorized(
+        audited = Document.objects.permitted(
             self.alice, self.change, skip_is_active=True,
         )
         self.assertEqual(_pks(audited), {self.doc_a.pk})
@@ -223,11 +244,11 @@ class AuthorizedQuerySetLiveTest(TestCase):
     def test_extra_q_is_and_overlay(self):
         extra = Q(pk=self.doc_a.pk)
         self.assertEqual(
-            _pks(Document.objects.authorized(self.alice, self.change, extra_q=extra)),
+            _pks(Document.objects.permitted(self.alice, self.change, extra_q=extra)),
             {self.doc_a.pk},
         )
         self.assertFalse(
-            Document.objects.authorized(
+            Document.objects.permitted(
                 self.alice, self.change, extra_q=Q(pk=self.doc_b.pk),
             ).exists()
         )
@@ -235,7 +256,7 @@ class AuthorizedQuerySetLiveTest(TestCase):
     def test_unknown_terminal_is_none_without_grant_sql(self):
         from tests.models import Organization
 
-        qs = AuthorizedQuerySet(Organization).authorized(self.alice, self.change)
+        qs = PermittedQuerySet(Organization).permitted(self.alice, self.change)
         self.assertIsInstance(qs, QuerySet)
         self.assertIsNone(qs._result_cache)
         with self.assertNumQueries(0):

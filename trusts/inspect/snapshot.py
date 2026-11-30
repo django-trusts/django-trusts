@@ -9,8 +9,8 @@ legs, the compiled SQL for ``permitted``, ``has_perm``,
 and its named filters. ``get_permitted_users`` is the reverse
 content-and-permission-to-users predicate for that backend, not
 Django's outer superuser rule and not other backends.
-``permitted`` is the artifact name for today's ``.authorized()`` list
-query. That queryset method is not renamed here. The alias is not stored.
+``permitted`` is the artifact name for the ``.permitted()`` list
+query. The alias is not stored.
 Each ``sql`` value is broken between tokens onto predictable lines.
 The token sequence is the statement Django compiled.
 ``trusts.E009`` compares the rendered bytes to the committed file and
@@ -400,7 +400,7 @@ class _LockfileVisitor(object):
         ))
 
     def _visit_named_filter_grant(self, question):
-        """``.permitted(code, user, conditions=(name,))`` on the filter row.
+        """``.permitted(user, code, conditions=(name,))`` on the filter row.
 
         The ``has_perm`` key is already the saved-instance statement.
         """

@@ -11,7 +11,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import isolate_apps
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.models import AuthorizedManager
+from trusts.models import PermittedManager
 from tests.support import listed_relationship, built_catalog, compiler
 
 
@@ -57,7 +57,7 @@ def _gh_models():
     class Repository(models.Model):
         organization = models.ForeignKey(Owner, related_name='repositories', on_delete=models.CASCADE)
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -129,7 +129,7 @@ def _to_field_models(*, match):
 
     class Document(models.Model):
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -376,9 +376,9 @@ class ClosedPredicateAuthorizationTest(TransactionTestCase):
             via_list = obj in list(built_catalog(self.registry).filter_permitted(self.Repository.objects.filter(pk=obj.pk), principal, operation))
         with listed_relationship(self._handles()):
             with self.assertNumQueries(1):
-                via_manager = obj in list(self.Repository.objects.filter(pk=obj.pk).authorized(principal, operation))
+                via_manager = obj in list(self.Repository.objects.filter(pk=obj.pk).permitted(principal, operation))
             with self.assertNumQueries(1):
-                via_exists = self.Repository.objects.filter(pk=obj.pk).authorized(principal, operation).exists()
+                via_exists = self.Repository.objects.filter(pk=obj.pk).permitted(principal, operation).exists()
         enumerated = {row.pk for row in built_catalog(self.registry).permissions_for(principal, obj)}
         self.assertEqual(via_obj, expected)
         self.assertEqual(via_list, expected)

@@ -266,14 +266,15 @@ The supported projections consume the same normalized registration:
 | --- | --- | --- |
 | Object permission | `user.has_perm(code, object)` | Bounded object authorization query |
 | Permission enumeration | `user.get_all_permissions(object)` | Permissions produced from the same registrations |
-| Permitted objects | `Model.objects.permitted(permission, user, conditions=())` | Registered user conditions and overrides and relationship-family SQL before pagination |
+| Permitted objects | `Model.objects.permitted(user, permission, conditions=())` | Registered user conditions and overrides and relationship-family SQL before pagination |
 | Permitted users | `content.get_permitted_users(perm)`; optional `User.objects.permitted(content, perm)` | Each Trusts backend answers from its own registrations, including its user conditions and overrides; `backend=` selects one backend. |
 | View guard | `permission_required(Model, code, conditions)` | Fixed `pk` URL binding and relationship-family Trusts-only authorization |
 
-`.permitted(permission, user)` is the public content-list inquiry.
-`.authorized(user, permission, extra_q=None)` is the lower-level instance
-projection: it accepts permission instances rather than strings and does not
-select named conditions. Both use the shared user checks.
+`.permitted(user, permission, conditions=(), *, extra_q=None)` is the
+content-list inquiry. A string or saved `auth.Permission` selects named
+conditions. A saved application-owned terminal matches by primary key.
+`extra_q` is an optional `Q` ANDed in the same statement. The inquiry uses
+the shared user checks.
 
 Fixed-query behavior is intentional: registration-time structure and
 parameterized runtime bindings keep the authorization surface closed and

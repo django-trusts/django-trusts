@@ -125,19 +125,19 @@ class ContainsMembershipTest(TransactionTestCase):
             blank_perm = '%s:blank' % PERM
             self.assertEqual(
                 _pks(note.__class__.objects.permitted(
-                    PERM, alice, conditions=('held',),
+                    alice, PERM, conditions=('held',),
                 )),
                 {note.pk},
             )
             self.assertEqual(
                 _pks(note.__class__.objects.permitted(
-                    PERM, bob, conditions=('held',),
+                    bob, PERM, conditions=('held',),
                 )),
                 set(),
             )
             self.assertEqual(
                 _pks(note.__class__.objects.permitted(
-                    PERM, alice, conditions=('blank',),
+                    alice, PERM, conditions=('blank',),
                 )),
                 set(),
             )
@@ -184,13 +184,13 @@ class ContainsMembershipTest(TransactionTestCase):
             self.assertFalse(bob.has_perm(perm, note))
             self.assertEqual(
                 _pks(note.__class__.objects.permitted(
-                    PERM, alice, conditions=('marked',),
+                    alice, PERM, conditions=('marked',),
                 )),
                 {note.pk},
             )
             self.assertEqual(
                 _pks(note.__class__.objects.permitted(
-                    PERM, bob, conditions=('marked',),
+                    bob, PERM, conditions=('marked',),
                 )),
                 set(),
             )
@@ -205,11 +205,11 @@ class ContainsMembershipTest(TransactionTestCase):
             self.assertTrue(alice.has_perm(PERM, note))
             self.assertFalse(bob.has_perm(PERM, note))
             self.assertEqual(
-                _pks(note.__class__.objects.permitted(PERM, alice)),
+                _pks(note.__class__.objects.permitted(alice, PERM)),
                 {note.pk},
             )
             self.assertEqual(
-                _pks(note.__class__.objects.permitted(PERM, bob)),
+                _pks(note.__class__.objects.permitted(bob, PERM)),
                 set(),
             )
             self.assertEqual(_pks(note.get_permitted_users(PERM)), {alice.pk})

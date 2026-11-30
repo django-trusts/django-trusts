@@ -60,7 +60,7 @@ from trusts.inspect.snapshot import (
     write_lockfile,
 )
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersMixin,
 )
@@ -1444,7 +1444,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'cov_desk'
 
-        class NoteQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NoteQuerySet(PermittedQuerySet):
             pass
 
         class Note(PermittedUsersMixin, models.Model):
@@ -1515,14 +1515,14 @@ class NamedFilterAgreementTest(TransactionTestCase):
         )):
             has = user.has_perm(filtered, note)
             permitted = note.pk in set(self.Note.objects.permitted(
-                code, user, conditions=conditions,
+                user, code, conditions=conditions,
             ).values_list('pk', flat=True))
             reached = user.pk in set(note.get_permitted_users(
                 filtered,
             ).values_list('pk', flat=True))
             by_instance = note.pk in set(self.Note.objects.permitted(
-                self.change if code.endswith('change_covnote') else self.other,
-                user, conditions=conditions,
+                user,
+                self.change if code.endswith('change_covnote') else self.other, conditions=conditions,
             ).values_list('pk', flat=True))
         return has, permitted, reached, by_instance
 
@@ -2255,7 +2255,7 @@ class NegatedFlagTest(TransactionTestCase):
             self.assertFalse(alice.has_perm('%s:open' % code, closed))
             self.assertEqual(
                 set(Flag.objects.permitted(
-                    code, alice, conditions=('shut',),
+                    alice, code, conditions=('shut',),
                 ).values_list('pk', flat=True)),
                 {closed.pk},
             )
@@ -2380,7 +2380,7 @@ class PermissionCodenameMembershipTest(TransactionTestCase):
             self.assertEqual(scoped, set())
             self.assertEqual(
                 set(Sheet.objects.permitted(
-                    change, alice, conditions=('app',),
+                    alice, change, conditions=('app',),
                 ).values_list('pk', flat=True)),
                 {tagged.pk},
             )
@@ -2403,10 +2403,10 @@ class PermissionCodenameMembershipTest(TransactionTestCase):
                 {'cov-sheet'},
             )
             self.assertIn(tagged.pk, set(Sheet.objects.permitted(
-                code, alice, conditions=('tagged',),
+                alice, code, conditions=('tagged',),
             ).values_list('pk', flat=True)))
             self.assertNotIn(plain.pk, set(Sheet.objects.permitted(
-                change, alice, conditions=('tagged',),
+                alice, change, conditions=('tagged',),
             ).values_list('pk', flat=True)))
             self.assertEqual(
                 set(tagged.get_permitted_users(filtered).values_list(

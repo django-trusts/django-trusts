@@ -133,7 +133,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
                 (
                     'permitted',
                     lambda: list(PermittedQuerySet(model=Document).permitted(
-                        _CODE, user, backend=DOCUMENT_BACKEND,
+                        user, _CODE, backend=DOCUMENT_BACKEND,
                     )),
                 ),
                 (
@@ -148,10 +148,10 @@ class ExecutedEqualsLockTest(TransactionTestCase):
                     self.assertEqual(content[key], golden[key])
                     self._matches(content[key], run, user, doc, permission)
             permitted_string = list(PermittedQuerySet(model=Document).permitted(
-                _CODE, user, backend=DOCUMENT_BACKEND,
+                user, _CODE, backend=DOCUMENT_BACKEND,
             ))
             permitted_object = list(PermittedQuerySet(model=Document).permitted(
-                permission, user, backend=DOCUMENT_BACKEND,
+                user, permission, backend=DOCUMENT_BACKEND,
             ))
             self.assertEqual(permitted_string, permitted_object)
             users_string = list(PermittedUsersMixin.get_permitted_users(
@@ -163,10 +163,10 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             self.assertEqual(users_string, users_object)
             self._binding_differs(
                 lambda: list(PermittedQuerySet(model=Document).permitted(
-                    _CODE, user, backend=DOCUMENT_BACKEND,
+                    user, _CODE, backend=DOCUMENT_BACKEND,
                 )),
                 lambda: list(PermittedQuerySet(model=Document).permitted(
-                    permission, user, backend=DOCUMENT_BACKEND,
+                    user, permission, backend=DOCUMENT_BACKEND,
                 )),
             )
             named = content['named_filters'][0]
@@ -181,17 +181,17 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             self._matches(
                 named['permitted'],
                 lambda: list(PermittedQuerySet(model=Document).permitted(
-                    _CODE, user, conditions=('non_confidential',),
+                    user, _CODE, conditions=('non_confidential',),
                     backend=DOCUMENT_BACKEND,
                 )),
                 user, doc, permission,
             )
             named_string = list(PermittedQuerySet(model=Document).permitted(
-                _CODE, user, conditions=('non_confidential',),
+                user, _CODE, conditions=('non_confidential',),
                 backend=DOCUMENT_BACKEND,
             ))
             named_object = list(PermittedQuerySet(model=Document).permitted(
-                permission, user, conditions=('non_confidential',),
+                user, permission, conditions=('non_confidential',),
                 backend=DOCUMENT_BACKEND,
             ))
             self.assertEqual(named_string, named_object)
@@ -203,7 +203,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         with published_class_catalog(DocumentBackend, _document_handle()):
             def permitted(skip):
                 return lambda: list(PermittedQuerySet(model=Document).permitted(
-                    _CODE, user, conditions=('non_confidential',),
+                    user, _CODE, conditions=('non_confidential',),
                     backend=DOCUMENT_BACKEND, skip_is_active=skip,
                 ))
             self._skip_changes_one_param(permitted(False), permitted(True))

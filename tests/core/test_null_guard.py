@@ -23,7 +23,7 @@ from tests.support import (
 from trusts.backends import TrustModelBackendMixin
 from trusts.decorators import filter_by_permitted_content
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersManagerMixin,
     PermittedUsersMixin,
@@ -251,7 +251,7 @@ class AlongNullGuardTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'nullg_issue'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -328,9 +328,9 @@ class AlongNullGuardTests(TransactionTestCase):
         wanted = set(titles)
         with _listed(handle):
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('title', flat=True))
-            authorized = set(self.Sheet.objects.authorized(
+            authorized = set(self.Sheet.objects.permitted(
                 user, self.change,
             ).values_list('title', flat=True))
             self.assertEqual(permitted, wanted)
@@ -364,7 +364,7 @@ class AlongNullGuardTests(TransactionTestCase):
 
     def _sql(self, handle):
         with _listed(handle):
-            query = str(self.Sheet.objects.permitted(self.code, self.alice).query)
+            query = str(self.Sheet.objects.permitted(self.alice, self.code).query)
         policy = _flat(render_configured_policy(handle).decode())
         return _flat(query), policy
 
@@ -550,7 +550,7 @@ class ViaNullGuardTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'nullv_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -614,11 +614,11 @@ class ViaNullGuardTests(TransactionTestCase):
                 allowed = name in wanted
                 permitted = self.task.name in set(
                     self.Task.objects.permitted(
-                        self.code, user,
+                        user, self.code,
                     ).values_list('name', flat=True)
                 )
                 authorized = self.task.name in set(
-                    self.Task.objects.authorized(
+                    self.Task.objects.permitted(
                         user, self.change,
                     ).values_list('name', flat=True)
                 )
@@ -647,7 +647,7 @@ class ViaNullGuardTests(TransactionTestCase):
     def _sql(self, handle):
         with _listed(handle):
             query = str(self.Task.objects.permitted(
-                self.code, self.people['ada'],
+                self.people['ada'], self.code,
             ).query)
         policy = _flat(render_configured_policy(handle).decode())
         return _flat(query), policy
@@ -762,7 +762,7 @@ class ConditionNullGuardTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'nullc_folder'
 
-        class DocQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class DocQuerySet(PermittedQuerySet):
             pass
 
         class Doc(PermittedUsersMixin, models.Model):
@@ -846,9 +846,9 @@ class ConditionNullGuardTests(TransactionTestCase):
         wanted = set(titles)
         with _listed(handle):
             permitted = set(self.Doc.objects.permitted(
-                self.code, self.alice,
+                self.alice, self.code,
             ).values_list('title', flat=True))
-            authorized = set(self.Doc.objects.authorized(
+            authorized = set(self.Doc.objects.permitted(
                 self.alice, self.change,
             ).values_list('title', flat=True))
             self.assertEqual(permitted, wanted)
@@ -882,7 +882,7 @@ class ConditionNullGuardTests(TransactionTestCase):
 
     def _sql(self, handle):
         with _listed(handle):
-            query = str(self.Doc.objects.permitted(self.code, self.alice).query)
+            query = str(self.Doc.objects.permitted(self.alice, self.code).query)
         policy = _flat(render_configured_policy(handle).decode())
         return _flat(query), policy
 

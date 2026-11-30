@@ -16,7 +16,7 @@ from django.test import TransactionTestCase, override_settings
 from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from trusts.errors import TrustsConfigurationError
-from trusts.models import AuthorizedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
+from trusts.models import PermittedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
 from tests.support import render_configured_policy, compiler
 
 
@@ -88,7 +88,7 @@ class DelegatedAlongTest(TransactionTestCase):
 
     def _models(self):
 
-        class IssueQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class IssueQuerySet(PermittedQuerySet):
             pass
 
         class Issue(PermittedUsersMixin, models.Model):
@@ -172,8 +172,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertFalse(self.delegate.has_perm(self.code, self.beyond))
             self.assertFalse(self.delegate.has_perm(self.code, self.side))
             self.assertFalse(self.outsider.has_perm(self.code, self.child))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.child})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.child})
             self.assertIn(self.code, self.delegate.get_all_permissions(self.child))
             self.assertNotIn(self.add_code, self.delegate.get_all_permissions(self.child))
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.grandchild))
@@ -191,8 +191,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertFalse(self.delegate.has_perm(self.code, self.child))
             self.assertTrue(self.delegate.has_perm(self.code, self.grandchild))
             self.assertFalse(self.delegate.has_perm(self.code, self.beyond))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.grandchild})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.grandchild})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.grandchild})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.grandchild})
             self.assertIn(self.code, self.delegate.get_all_permissions(self.grandchild))
         self._agree(handle, (self.root, self.child, self.grandchild, self.beyond))
 
@@ -207,8 +207,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertFalse(self.delegate.has_perm(self.code, self.beyond))
             self.assertIn(self.code, self.delegate.get_all_permissions(self.child))
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.grandchild))
-            self.assertEqual(set(self.Issue.objects.permitted(self.change, self.delegate)), {self.root, self.child})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.root, self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.root, self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.root, self.child})
         self._agree(handle, (self.root, self.child, self.grandchild, self.beyond))
 
     def test_mixed_bounds_and_shapes_intersect(self):
@@ -220,8 +220,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertTrue(self.delegate.has_perm(self.code, self.child))
             self.assertFalse(self.delegate.has_perm(self.code, self.grandchild))
             self.assertFalse(self.delegate.has_perm(self.code, self.beyond))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.root, self.child})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.root, self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.root, self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.root, self.child})
             self.assertIn(self.code, self.delegate.get_all_permissions(self.child))
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.grandchild))
         self._agree(handle, (self.root, self.child, self.grandchild, self.beyond))
@@ -237,8 +237,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertTrue(self.delegate.has_perm(self.code, self.child))
             self.assertFalse(self.delegate.has_perm(self.code, self.grandchild))
             self.assertFalse(self.outsider.has_perm(self.code, self.child))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.child})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.child})
             self.assertIn(self.code, self.delegate.get_all_permissions(self.child))
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.grandchild))
         editors.user_set.remove(self.sponsor)
@@ -258,8 +258,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertEqual(self.delegate.get_all_permissions(self.child), {self.code})
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.grandchild))
             self.assertFalse(self.outsider.has_perm(self.code, self.child))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.child})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.child})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.child})
         self._agree(handle, (self.root, self.child, self.grandchild))
         grant.permissions.clear()
         with _listed(handle):
@@ -275,8 +275,8 @@ class DelegatedAlongTest(TransactionTestCase):
             backend = _PairBackend()
             self.assertFalse(self.delegate.has_perm(self.code, self.child))
             self.assertFalse(backend.has_perm(self.delegate, self.code, self.child))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), set())
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), set())
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), set())
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), set())
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.child))
             self.assertTrue(backend.has_perm(self.delegate, self.code, self.child, skip_is_active=True))
             self.assertNotIn(self.delegate.pk, set(self.child.get_permitted_users(self.change).values_list('pk', flat=True)))
@@ -288,8 +288,8 @@ class DelegatedAlongTest(TransactionTestCase):
         with _listed(handle):
             backend = _PairBackend()
             self.assertFalse(self.delegate.has_perm(self.code, self.child))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), set())
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), set())
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), set())
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), set())
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.child))
             self.assertTrue(backend.has_perm(self.delegate, self.code, self.child, skip_is_active=True))
             self.assertNotIn(self.delegate.pk, set(self.child.get_permitted_users(self.change).values_list('pk', flat=True)))
@@ -303,8 +303,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertTrue(self.delegate.has_perm(self.code, self.grandchild))
             self.assertFalse(self.second.has_perm(self.code, self.child))
             self.assertFalse(self.second.has_perm(self.code, self.grandchild))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.second)), set())
-            self.assertEqual(set(self.Issue.objects.authorized(self.second, self.change)), set())
+            self.assertEqual(set(self.Issue.objects.permitted(self.second, self.code)), set())
+            self.assertEqual(set(self.Issue.objects.permitted(self.second, self.change)), set())
             self.assertNotIn(self.code, self.second.get_all_permissions(self.grandchild))
             self.assertNotIn(self.second.pk, set(self.child.get_permitted_users(self.change).values_list('pk', flat=True)))
 
@@ -366,8 +366,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertTrue(self.delegate.has_perm(self.code, self.grandchild))
             self.assertFalse(self.delegate.has_perm(self.code, self.beyond))
             self.assertFalse(self.outsider.has_perm(self.code, self.grandchild))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.grandchild})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.grandchild})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.grandchild})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.grandchild})
             self.assertEqual(self.delegate.get_all_permissions(self.grandchild), {self.code})
         self._agree(handle, (self.root, self.child, self.grandchild, self.beyond))
         editors.user_set.remove(self.sponsor)
@@ -384,8 +384,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertTrue(self.delegate.has_perm(self.code, self.grandchild))
             self.assertFalse(self.delegate.has_perm(self.add_code, self.grandchild))
             self.assertFalse(self.outsider.has_perm(self.code, self.grandchild))
-            self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.grandchild})
-            self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.grandchild})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.grandchild})
+            self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.grandchild})
             self.assertEqual(self.delegate.get_all_permissions(self.grandchild), {self.code})
         self._agree(handle, (self.root, self.child, self.grandchild, self.beyond))
         grant.permissions.clear()
@@ -429,8 +429,8 @@ class DelegatedAlongTest(TransactionTestCase):
             self._assert_linked_agreement(handle, self.child, (self.sponsor, self.delegate))
             self._assert_linked_agreement(handle, self.grandchild, ())
             with _listed(handle):
-                self.assertEqual(set(self.Issue.objects.permitted(self.code, self.delegate)), {self.child})
-                self.assertEqual(set(self.Issue.objects.authorized(self.delegate, self.change)), {self.child})
+                self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.code)), {self.child})
+                self.assertEqual(set(self.Issue.objects.permitted(self.delegate, self.change)), {self.child})
                 self.assertIn(self.code, self.delegate.get_all_permissions(self.child))
             sql = self._assert_content_walk_sql(handle, bounds=(1,))
             self.assertIn('issue282_sl_plain', sql['has_perm']['sql'])
@@ -444,8 +444,8 @@ class DelegatedAlongTest(TransactionTestCase):
             handle = self._register_linked(delegation)
             self._assert_linked_agreement(handle, self.child, (self.sponsor,))
             with _listed(handle):
-                self.assertNotIn(self.child, set(self.Issue.objects.permitted(self.code, self.delegate)))
-                self.assertNotIn(self.child, set(self.Issue.objects.authorized(self.delegate, self.change)))
+                self.assertNotIn(self.child, set(self.Issue.objects.permitted(self.delegate, self.code)))
+                self.assertNotIn(self.child, set(self.Issue.objects.permitted(self.delegate, self.change)))
                 self.assertNotIn(self.code, self.delegate.get_all_permissions(self.child))
             holder_link = sponsor_link.objects.create(user=self.sponsor)
             delegation.objects.create(delegate=self.second, sponsor_link=holder_link, user=self.outsider, issue=self.child)
@@ -455,7 +455,7 @@ class DelegatedAlongTest(TransactionTestCase):
         issue_model = self.Issue
         user_model = self.User
 
-        class AttachmentQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class AttachmentQuerySet(PermittedQuerySet):
             pass
 
         class Attachment(PermittedUsersMixin, models.Model):
@@ -507,6 +507,6 @@ class DelegatedAlongTest(TransactionTestCase):
                 self.assertIn('notes.attachment', str(raised.exception))
                 with self.assertRaises(TrustsConfigurationError):
                     self.sponsor.has_perm(code, attachment)
-                for call in (lambda: set(Attachment.objects.permitted(code, self.delegate)), lambda: set(Attachment.objects.authorized(self.delegate, change)), lambda: self.delegate.get_all_permissions(attachment), lambda: set(attachment.get_permitted_users(change)), lambda: render_configured_policy(handle)):
+                for call in (lambda: set(Attachment.objects.permitted(self.delegate, code)), lambda: set(Attachment.objects.permitted(self.delegate, change)), lambda: self.delegate.get_all_permissions(attachment), lambda: set(attachment.get_permitted_users(change)), lambda: render_configured_policy(handle)):
                     with self.assertRaises(TrustsConfigurationError):
                         call()

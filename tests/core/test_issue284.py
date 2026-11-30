@@ -24,7 +24,7 @@ from tests.support import (
     listed_relationship,
 )
 from trusts.compile.graph import Ref
-from trusts.models import AuthorizedQuerySet, PermittedQuerySet, PermittedUsersManagerMixin, PermittedUsersMixin
+from trusts.models import PermittedQuerySet, PermittedQuerySet, PermittedUsersManagerMixin, PermittedUsersMixin
 
 PERM = 'myapp.change_document'
 
@@ -67,15 +67,15 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
         self._deactivate(self.alice)
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
         with self.assertNumQueries(5):
-            self.assertFalse(Document.objects.authorized(self.alice, self.change).exists())
-            self.assertEqual(_pks(permitted.permitted(self.change, self.alice)), set())
+            self.assertFalse(Document.objects.permitted(self.alice, self.change).exists())
+            self.assertEqual(_pks(permitted.permitted(self.alice, self.change)), set())
             self.assertFalse(self.alice.has_perm(PERM, self.open_doc))
             self.assertFalse(self.backend.has_perm(self.alice, PERM, self.open_doc))
             self.assertEqual(self.backend.get_all_permissions(self.alice, self.open_doc), set())
             self.assertEqual(self.backend.get_group_permissions(self.alice, self.open_doc), set())
-        self.assertEqual(_pks(Document.objects.authorized(self.alice, self.change, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
-        self.assertEqual(_pks(permitted.permitted(self.change, self.alice, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
-        self.assertEqual(_pks(permitted.permitted(PERM, self.alice, conditions=('non_confidential',), skip_is_active=True)), {self.open_doc.pk})
+        self.assertEqual(_pks(Document.objects.permitted(self.alice, self.change, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
+        self.assertEqual(_pks(permitted.permitted(self.alice, self.change, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
+        self.assertEqual(_pks(permitted.permitted(self.alice, PERM, conditions=('non_confidential',), skip_is_active=True)), {self.open_doc.pk})
         self.assertTrue(self.backend.has_perm(self.alice, PERM, self.open_doc, skip_is_active=True))
         self.assertIn(PERM, self.backend.get_all_permissions(self.alice, self.open_doc, skip_is_active=True))
         self.assertFalse(self.alice.has_perm(PERM, self.open_doc))
@@ -86,20 +86,20 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
         anonymous = AnonymousUser()
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
         with self.assertNumQueries(0):
-            self.assertEqual(_pks(permitted.permitted(self.change, anonymous, skip_is_active=True)), set())
+            self.assertEqual(_pks(permitted.permitted(anonymous, self.change, skip_is_active=True)), set())
             self.assertFalse(self.backend.has_perm(anonymous, PERM, self.open_doc, skip_is_active=True))
-            denied = Document.objects.authorized(anonymous, self.change)
-            audited = Document.objects.authorized(anonymous, self.change, skip_is_active=True)
+            denied = Document.objects.permitted(anonymous, self.change)
+            audited = Document.objects.permitted(anonymous, self.change, skip_is_active=True)
             self.assertEqual(_pks(denied), set())
             self.assertEqual(_pks(audited), set())
-            self.assertEqual(_pks(Document.objects.authorized(None, self.change)), set())
+            self.assertEqual(_pks(Document.objects.permitted(None, self.change)), set())
 
     def test_superuser_shortcut_is_unchanged(self):
         self.assertTrue(self.superuser.has_perm(PERM, self.open_doc))
-        self.assertFalse(Document.objects.authorized(self.superuser, self.change).exists())
+        self.assertFalse(Document.objects.permitted(self.superuser, self.change).exists())
         self.assertFalse(self.inactive_super.has_perm(PERM, self.open_doc))
         self.assertFalse(self.backend.has_perm(self.inactive_super, PERM, self.open_doc, skip_is_active=True))
-        self.assertFalse(Document.objects.authorized(self.inactive_super, self.change, skip_is_active=True).exists())
+        self.assertFalse(Document.objects.permitted(self.inactive_super, self.change, skip_is_active=True).exists())
 
     def test_user_list_includes_inactive_grant_only_with_skip_is_active(self):
         self._deactivate(self.alice)
@@ -136,7 +136,7 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
 
     def test_skip_is_active_flag_must_be_a_bool_before_sql(self):
         with self.assertNumQueries(0):
-            self.assertEqual(list(Document.objects.authorized(self.alice, self.change, skip_is_active=1)), [])
+            self.assertEqual(list(Document.objects.permitted(self.alice, self.change, skip_is_active=1)), [])
             self.assertEqual(list(self.open_doc.get_permitted_users(self.change, skip_is_active=1)), [])
             self.assertFalse(self.backend.has_perm(self.alice, PERM, self.open_doc, skip_is_active='yes'))
 
@@ -339,13 +339,13 @@ class InactiveRegistryInquiryTest(TransactionTestCase):
             )
             with listed_relationship((bare_registry,)):
                 self.assertEqual(
-                    _pks(AuthorizedQuerySet(Note).authorized(bare, read)),
+                    _pks(PermittedQuerySet(Note).permitted(bare, read)),
                     {note.pk},
                 )
             with self.assertNumQueries(0):
                 for holder in (anonymous, guest):
                     for include_inactive in (False, True):
-                        rows = AuthorizedQuerySet(Note).authorized(
+                        rows = PermittedQuerySet(Note).permitted(
                             holder, read, skip_is_active=include_inactive,
                         )
                         self.assertEqual(list(rows), [])
@@ -375,7 +375,7 @@ class InactiveRegistryInquiryTest(TransactionTestCase):
                 permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
                 with self.assertNumQueries(0):
                     for holder in (anonymous, guest):
-                        self.assertEqual(list(permitted.permitted(change, holder, skip_is_active=True)), [])
+                        self.assertEqual(list(permitted.permitted(holder, change, skip_is_active=True)), [])
         finally:
             with connection.schema_editor() as editor:
                 for model in reversed(models_):

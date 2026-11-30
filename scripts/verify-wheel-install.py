@@ -181,7 +181,7 @@ def main() -> int:
     from trusts.backends import Recorder
     from trusts.decorators import filter_by_permitted_content
     from trusts.errors import PermissionConditionError
-    from trusts.models import AuthorizedManager, AuthorizedManagerMixin, AuthorizedQuerySet
+    from trusts.models import PermittedManager, PermittedQuerySet
     from trusts.utils import parse_perm_code
 
     trusts_file = Path(trusts.__file__).resolve()
@@ -267,7 +267,12 @@ def main() -> int:
     print('TrustModelBackendMixin', TrustModelBackendMixin)
     print('library apps', sorted(labels))
     print('TrustsConfigMixin', TrustsConfigMixin)
-    print('AuthorizedQuerySet', AuthorizedQuerySet, AuthorizedManagerMixin, AuthorizedManager)
+    for legacy_name in (
+        'AuthorizedQuerySet', 'AuthorizedManager', 'AuthorizedManagerMixin',
+    ):
+        if hasattr(models_mod, legacy_name):
+            raise SystemExit('legacy %s still imports' % legacy_name)
+    print('PermittedQuerySet', PermittedQuerySet, PermittedManager)
     print('filter_by_permitted_content', filter_by_permitted_content)
     parsed = parse_perm_code('app.change_trust:own')
     if parsed[2] != 'own':

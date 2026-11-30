@@ -12,13 +12,13 @@ the #255 users-from-content contract, and the registry projection record.
 | --- | --- |
 | May this user do this on one object? | `user.has_perm(permission, object)` |
 | Which permissions does this user hold on one object? | `user.get_all_permissions(object)` |
-| Which objects may this user access with one permission? | `queryset.permitted(permission, user)` |
+| Which objects may this user access with one permission? | `queryset.permitted(user, permission)` |
 | Which users may access one object with one permission? | `content.get_permitted_users(permission)` |
 
 
 ## Permitted content querysets
 
-Public contract for issue #270. `queryset.permitted(permission, user, conditions=(), **skip_options)`
+Public contract for issue #270. `queryset.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_options)`
 is implemented on `PermittedQuerySet`.
 
 The [user conditions, overrides, and named skip options](../source/index.rst#user-conditions-and-overrides)
@@ -33,8 +33,8 @@ This is the content queryset inquiry in the user × permission × content map:
 
 ```python
 Repository.objects.permitted(
-    "gh_permissions.read_repository",
     request.user,
+    "gh_permissions.read_repository",
 )
 ```
 
@@ -46,31 +46,33 @@ parser, and it is not the inquiry for users from content answered by
 ### Public API
 
 ```python
-queryset.permitted(permission, user, conditions=(), **skip_options)
+queryset.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_options)
 ```
 
 The method lives on the queryset, so it stays available after `filter()`:
 
 ```python
 Repository.objects.filter(organization=organization).permitted(
-    "gh_permissions.read_repository",
     request.user,
+    "gh_permissions.read_repository",
 )
 ```
 
 `permission` accepts either:
 
-- one full Django permission string, `"app_label.codename"`; or
-- one saved `django.contrib.auth.models.Permission` instance.
+- one full Django permission string, `"app_label.codename"`;
+- one saved `django.contrib.auth.models.Permission` instance; or
+- one saved application-owned terminal, matched by primary key.
 
-The instance must be that exact model class. A proxy or another permission
-model is rejected. Bare codenames and `:condition` suffixes are not accepted.
+An `auth.Permission` instance must be that exact model class. A proxy of
+`auth.Permission` is empty. Bare codenames and `:condition` suffixes are
+not accepted.
 Named conditions are selected separately with one exact tuple:
 
 ```python
 Repository.objects.permitted(
-    "gh_permissions.read_repository",
     request.user,
+    "gh_permissions.read_repository",
     conditions=("not_archived",),
 )
 ```

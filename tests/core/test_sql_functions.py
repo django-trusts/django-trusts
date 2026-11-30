@@ -405,10 +405,10 @@ class FunctionAgreementTest(TransactionTestCase):
             expected = {row.pk for row in sheets if allowed(user, row)}
             with self.subTest(code=code, user=user.username, check='permitted'):
                 if code is None:
-                    listed = Sheet.objects.permitted(PERM, user)
+                    listed = Sheet.objects.permitted(user, PERM)
                 else:
                     listed = Sheet.objects.permitted(
-                        PERM, user, conditions=(code,),
+                        user, PERM, conditions=(code,),
                     )
                 self.assertEqual(
                     set(listed.values_list('pk', flat=True)), expected,
@@ -502,7 +502,7 @@ class FunctionAgreementTest(TransactionTestCase):
                 erin, PERM, sheet, skip_is_active=True,
             ))
             self.assertFalse(Sheet.objects.permitted(
-                PERM, erin, skip_is_active=True,
+                erin, PERM, skip_is_active=True,
             ).filter(pk=sheet.pk).exists())
             erin_pass.expires_at = future
             erin_pass.save(update_fields=['expires_at'])
@@ -712,7 +712,7 @@ class FunctionAgreementTest(TransactionTestCase):
                 erin, colon, live, skip_is_active=True,
             ))
             self.assertTrue(Sheet.objects.permitted(
-                PERM, erin, conditions=('fresh',), skip_is_active=True,
+                erin, PERM, conditions=('fresh',), skip_is_active=True,
             ).filter(pk=live.pk).exists())
             self.assertFalse(backend.has_perm(
                 erin, colon, expired, skip_is_active=True,
@@ -1052,7 +1052,7 @@ class FunctionMatrixTest(TransactionTestCase):
                     self.assertIs(
                         other.has_perm(PERM, sheet), expect(live),
                     )
-                    listed = Wide.objects.permitted(PERM, other)
+                    listed = Wide.objects.permitted(other, PERM)
                     self.assertEqual(
                         set(listed.values_list('pk', flat=True)),
                         {sheet.pk} if expect(live) else set(),
@@ -1286,7 +1286,7 @@ def _user_id_builder(op, value_first):
 def _agree_filter(test, model, rows, user, code, expect):
     colon = '%s:%s' % (PERM, code)
     wanted = {row.pk for row in rows if expect(row, user)}
-    listed = model.objects.permitted(PERM, user, conditions=(code,))
+    listed = model.objects.permitted(user, PERM, conditions=(code,))
     test.assertEqual(set(listed.values_list('pk', flat=True)), wanted)
     for row in rows:
         test.assertIs(user.has_perm(colon, row), row.pk in wanted)

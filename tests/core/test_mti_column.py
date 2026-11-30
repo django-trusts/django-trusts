@@ -311,7 +311,7 @@ class InheritedColumnTests(TransactionTestCase):
                     with self.subTest(model=model.__name__, who=person.username, pk=obj.pk):
                         has = person.has_perm(filtered, obj)
                         permitted = obj.pk in set(model.objects.permitted(
-                            code, person, conditions=('kept',),
+                            person, code, conditions=('kept',),
                         ).values_list('pk', flat=True))
                         reached = obj.get_permitted_users(filtered).filter(
                             pk=person.pk,

@@ -30,7 +30,7 @@ from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.functions import Coalesce, Lower, Reachable
 from trusts.plan.grammar import REACHABLE_NAME
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersMixin,
@@ -409,7 +409,7 @@ class UnknownEntryTests(TransactionTestCase):
                     for user in users:
                         with self.subTest(code=code, user=user.username):
                             listed = set(Desk.objects.permitted(
-                                PERM, user, conditions=(code,),
+                                user, PERM, conditions=(code,),
                             ).values_list('pk', flat=True))
                             self.assertEqual(listed, wanted)
                             for row in desks:
@@ -541,7 +541,7 @@ class UnknownEntryTests(TransactionTestCase):
                     for person in (ada, ben):
                         with self.subTest(name=name, who=person.username):
                             listed = set(Room.objects.permitted(
-                                code, person, conditions=(name,),
+                                person, code, conditions=(name,),
                             ).values_list('pk', flat=True))
                             self.assertEqual(listed, wanted)
                             for room in (null_room, dangling_room, linked, stored_null):
@@ -683,7 +683,7 @@ class UnknownEntryTests(TransactionTestCase):
             ), override_settings(AUTHENTICATION_BACKENDS=(BACKEND,)):
                 for code, wanted in expected.items():
                     listed = set(Desk.objects.permitted(
-                        PERM, alice, conditions=(code,),
+                        alice, PERM, conditions=(code,),
                     ).values_list('pk', flat=True))
                     self.assertEqual(listed, wanted, code)
 
@@ -795,10 +795,10 @@ class UnknownEntryTests(TransactionTestCase):
                 _DeskBackend, factory,
             ), override_settings(AUTHENTICATION_BACKENDS=(BACKEND,)):
                 listed = set(Note.objects.permitted(
-                    PERM, alice, conditions=('lower_kept',),
+                    alice, PERM, conditions=('lower_kept',),
                 ).values_list('pk', flat=True))
                 coal = set(Note.objects.permitted(
-                    PERM, alice, conditions=('coal_kept',),
+                    alice, PERM, conditions=('coal_kept',),
                 ).values_list('pk', flat=True))
                 self.assertEqual(listed, {upper_note.pk})
                 self.assertNotIn(lower_note.pk, listed)
@@ -806,9 +806,9 @@ class UnknownEntryTests(TransactionTestCase):
                 self.assertEqual(
                     set((
                         Note.objects.permitted(
-                            PERM, alice, conditions=('lower_kept',),
+                            alice, PERM, conditions=('lower_kept',),
                         ) | Note.objects.permitted(
-                            PERM, alice, conditions=('coal_kept',),
+                            alice, PERM, conditions=('coal_kept',),
                         )
                     ).values_list('pk', flat=True)),
                     {upper_note.pk, blank_note.pk},
@@ -820,7 +820,7 @@ class UnknownEntryTests(TransactionTestCase):
                 self.assertIn('must be saved', str(raised.exception))
                 with self.assertRaises(ValueError) as raised:
                     list(Note.objects.permitted(
-                        PERM, unsaved, conditions=('label_kept',),
+                        unsaved, PERM, conditions=('label_kept',),
                     ))
                 self.assertIn('must be saved', str(raised.exception))
                 self.assertEqual(set(Note.objects.filter(compile_to_q(
@@ -848,13 +848,13 @@ class UnknownEntryTests(TransactionTestCase):
                 self.assertTrue(alice.has_perm('%s:by_app' % PERM, upper_note))
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        change, alice, conditions=('by_app',),
+                        alice, change, conditions=('by_app',),
                     ).values_list('pk', flat=True)),
                     {upper_note.pk, lower_note.pk, blank_note.pk},
                 )
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        PERM, alice, conditions=('by_app',),
+                        alice, PERM, conditions=('by_app',),
                     ).values_list('pk', flat=True)),
                     {upper_note.pk, lower_note.pk, blank_note.pk},
                 )
@@ -1049,7 +1049,7 @@ class EntryPointParityTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'parity_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -1319,7 +1319,7 @@ class EntryPointParityTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'parity_inq_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -1453,7 +1453,7 @@ class EntryPointParityTests(TransactionTestCase):
         ):
             has = user.has_perm(filtered, task)
             permitted = task.pk in set(task.__class__.objects.permitted(
-                code, user, conditions=conditions,
+                user, code, conditions=conditions,
             ).values_list('pk', flat=True))
             reached = task.get_permitted_users(filtered).filter(
                 pk=user.pk,

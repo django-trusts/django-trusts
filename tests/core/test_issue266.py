@@ -222,11 +222,11 @@ class ReverseOneToOneDelegationQueryTest(TransactionTestCase):
     def test_reverse_one_to_one_prefix_agrees_across_query_surfaces(self):
         with _listed(self.handle):
             self.assertTrue(self.delegate.has_perm(self.code, self.repository))
-            self.assertEqual(list(self.Repository.objects.permitted(self.read, self.delegate)), [self.repository])
+            self.assertEqual(list(self.Repository.objects.permitted(self.delegate, self.read)), [self.repository])
             self.assertEqual(set(self.repository.get_permitted_users(self.read)), set())
             self.assertTrue(self.sponsor_without_personal_org.has_perm(self.code, self.repository))
             self.assertFalse(self.delegate_without_personal_org.has_perm(self.code, self.repository))
-            self.assertEqual(list(self.Repository.objects.permitted(self.read, self.delegate_without_personal_org)), [])
+            self.assertEqual(list(self.Repository.objects.permitted(self.delegate_without_personal_org, self.read)), [])
             self.assertNotIn(self.delegate_without_personal_org, set(self.repository.get_permitted_users(self.read)))
 
     def test_another_organization_stays_denied_with_a_sponsor_grant(self):
@@ -238,19 +238,19 @@ class ReverseOneToOneDelegationQueryTest(TransactionTestCase):
         with _listed(self.handle):
             self.assertTrue(self.sponsor.has_perm(self.code, foreign))
             self.assertFalse(self.delegate.has_perm(self.code, foreign))
-            self.assertNotIn(foreign, set(self.Repository.objects.permitted(self.read, self.delegate)))
+            self.assertNotIn(foreign, set(self.Repository.objects.permitted(self.delegate, self.read)))
             self.assertFalse(self.delegate.has_perm(self.code, sibling))
             self.DirectGrant.objects.create(user=self.sponsor, repository=sibling, permission=self.read)
             self.assertEqual(self.AllPersonalDelegation.objects.filter(delegate=self.delegate, sponsor=self.sponsor).count(), 1)
             self.assertTrue(self.delegate.has_perm(self.code, sibling))
-            self.assertIn(sibling, set(self.Repository.objects.permitted(self.read, self.delegate)))
+            self.assertIn(sibling, set(self.Repository.objects.permitted(self.delegate, self.read)))
 
     def test_revoking_the_sponsor_grant_denies_the_delegate(self):
         self.DirectGrant.objects.filter(user=self.sponsor).delete()
         self.assertTrue(self.AllPersonalDelegation.objects.filter(delegate=self.delegate, sponsor=self.sponsor).exists())
         with _listed(self.handle):
             self.assertFalse(self.delegate.has_perm(self.code, self.repository))
-            self.assertEqual(list(self.Repository.objects.permitted(self.read, self.delegate)), [])
+            self.assertEqual(list(self.Repository.objects.permitted(self.delegate, self.read)), [])
             self.assertNotIn(self.delegate, set(self.repository.get_permitted_users(self.read)))
 
     def test_enumeration_and_policy_lock_agree(self):
@@ -413,11 +413,11 @@ class TwoRootDelegationTest(TransactionTestCase):
             self.assertFalse(self.delegate.has_perm(self.code, self.foreign))
             self.assertTrue(self.sponsor.has_perm(self.code, self.foreign))
             self.assertFalse(self.delegate.has_perm(self.delete_code, self.own))
-            self.assertEqual(set(self.Repository.objects.permitted(self.read, self.delegate)), {self.own})
+            self.assertEqual(set(self.Repository.objects.permitted(self.delegate, self.read)), {self.own})
             self.DirectGrant.objects.create(user=self.sponsor, repository=self.sibling, permission=self.read)
             self.assertEqual(self.PersonalDelegation.objects.count(), 1)
-            self.assertEqual(set(self.Repository.objects.permitted(self.read, self.delegate)), {self.own, self.sibling})
-            self.assertNotIn(self.foreign, set(self.Repository.objects.permitted(self.read, self.delegate)))
+            self.assertEqual(set(self.Repository.objects.permitted(self.delegate, self.read)), {self.own, self.sibling})
+            self.assertNotIn(self.foreign, set(self.Repository.objects.permitted(self.delegate, self.read)))
 
     def test_approval_root_stays_isolated_from_the_personal_root(self):
         self._approved_row(self.foreign, self.delegate, self.sponsor, self.other)
@@ -427,12 +427,12 @@ class TwoRootDelegationTest(TransactionTestCase):
         self.ApprovedDelegation.objects.update(approver=self.sponsor)
         with _listed(self.handle):
             self.assertTrue(self.delegate.has_perm(self.code, self.foreign))
-            self.assertIn(self.foreign, set(self.Repository.objects.permitted(self.read, self.delegate)))
+            self.assertIn(self.foreign, set(self.Repository.objects.permitted(self.delegate, self.read)))
         self.PersonalDelegation.objects.all().delete()
         with _listed(self.handle):
             self.assertFalse(self.delegate.has_perm(self.code, self.own))
             self.assertTrue(self.delegate.has_perm(self.code, self.foreign))
-            self.assertEqual(set(self.Repository.objects.permitted(self.read, self.delegate)), {self.foreign})
+            self.assertEqual(set(self.Repository.objects.permitted(self.delegate, self.read)), {self.foreign})
 
     def test_revoking_the_sponsor_denies_both_roots(self):
         self._approved_row(self.foreign, self.delegate, self.sponsor, self.sponsor)
@@ -442,7 +442,7 @@ class TwoRootDelegationTest(TransactionTestCase):
         with _listed(self.handle):
             self.assertFalse(self.delegate.has_perm(self.code, self.own))
             self.assertFalse(self.delegate.has_perm(self.code, self.foreign))
-            self.assertEqual(list(self.Repository.objects.permitted(self.read, self.delegate)), [])
+            self.assertEqual(list(self.Repository.objects.permitted(self.delegate, self.read)), [])
             self.assertNotIn(self.delegate, set(self.own.get_permitted_users(self.read)))
             self.assertNotIn(self.delegate, set(self.foreign.get_permitted_users(self.read)))
 
@@ -467,7 +467,7 @@ class TwoRootDelegationTest(TransactionTestCase):
         lone.register(trust=self.PersonalDelegation, delegate='delegate', sponsor='sponsor', content=_TWO_PREFIX)
         with _listed(lone):
             self.assertFalse(self.delegate.has_perm(self.code, self.own))
-            self.assertEqual(list(self.Repository.objects.permitted(self.read, self.delegate)), [])
+            self.assertEqual(list(self.Repository.objects.permitted(self.delegate, self.read)), [])
             self.assertNotIn(self.delegate, set(self.own.get_permitted_users(self.read)))
 
     def test_enumeration_and_policy_lock_have_one_branch_per_root(self):
@@ -579,7 +579,7 @@ class OrdinaryReverseOneToOneGrantTest(TransactionTestCase):
         self.assertEqual(built_catalog(self.handle).delegations, ())
         with _listed(self.handle):
             self.assertTrue(self.user.has_perm(self.code, self.own))
-            self.assertEqual(set(self.Repository.objects.permitted(self.read, self.user)), {self.own, self.sibling})
+            self.assertEqual(set(self.Repository.objects.permitted(self.user, self.read)), {self.own, self.sibling})
             self.assertIn(self.code, self.user.get_all_permissions(self.own))
             self.assertEqual(set(self.own.get_permitted_users(self.read)), set())
             self.assertNotIn(self.outsider, set(self.own.get_permitted_users(self.read)))
@@ -591,7 +591,7 @@ class OrdinaryReverseOneToOneGrantTest(TransactionTestCase):
         self.ProfileGrant.objects.create(user=bare, profile=bare_profile, permission=self.read)
         with _listed(self.handle):
             self.assertFalse(bare.has_perm(self.code, self.foreign))
-            self.assertEqual(list(self.Repository.objects.permitted(self.read, bare)), [])
+            self.assertEqual(list(self.Repository.objects.permitted(bare, self.read)), [])
 
     def test_lockfile_uses_the_prefix_and_has_no_delegation(self):
         document = yaml.safe_load(render_configured_policy(self.handle))
@@ -782,7 +782,7 @@ class DelegatedAuthorityLiveTest(TestCase):
         with self.assertNumQueries(1):
             self.assertTrue(self.delegate.has_perm('myapp.change_document', self.document))
         with self.assertNumQueries(1):
-            permitted = list(PermittedQuerySet(model=Document, using=Document.objects.db).permitted(self.change, self.delegate))
+            permitted = list(PermittedQuerySet(model=Document, using=Document.objects.db).permitted(self.delegate, self.change))
         self.assertEqual(permitted, [self.document])
         with self.assertNumQueries(1):
             permissions = self.delegate.get_all_permissions(self.document)

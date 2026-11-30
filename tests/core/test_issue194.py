@@ -157,7 +157,7 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
             self.assertEqual(self.fold_handle.path, MIXIN)
             self.assertEqual(self.fold_handle.family, 'ordered_fold')
             with self.assertNumQueries(1):
-                authorized = set(Document.objects.authorized(self.alice, self.change).values_list('pk', flat=True))
+                authorized = set(Document.objects.permitted(self.alice, self.change).values_list('pk', flat=True))
             self.assertEqual(authorized, {self.rel_doc.pk})
             self.assertNotIn(self.fold_doc.pk, authorized)
 
@@ -178,7 +178,7 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
             with self.assertNumQueries(1):
                 self.assertEqual(self.mixin.get_all_permissions(self.alice, self.fold_doc), {PERM})
             with self.assertNumQueries(1):
-                self.assertEqual(set(Document.objects.authorized(self.alice, self.change).values_list('pk', flat=True)), {self.rel_doc.pk})
+                self.assertEqual(set(Document.objects.permitted(self.alice, self.change).values_list('pk', flat=True)), {self.rel_doc.pk})
 
 class MixinAppliesHookTest(KernelHostRequiredMixin, TestCase):
 

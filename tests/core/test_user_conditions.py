@@ -778,9 +778,9 @@ class SkipKeywordInquiryTest(KernelHostRequiredMixin, TestCase):
         document = Document.objects.create(title='skip-inquiry')
         backend = DocumentBackend()
         self.assertFalse(backend.has_perm(alice, 'myapp.change_document', document, skip_nope=True))
-        self.assertEqual(list(Document.objects.authorized(alice, change, skip_nope=False)), [])
+        self.assertEqual(list(Document.objects.permitted(alice, change, skip_nope=False)), [])
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
-        self.assertEqual(list(permitted.permitted(change, alice, skip_nope=True)), [])
+        self.assertEqual(list(permitted.permitted(alice, change, skip_nope=True)), [])
         self.assertEqual(list(document.get_permitted_users(change, skip_nope=True)), [])
         self.assertFalse(backend.has_perm(AnonymousUser(), 'myapp.change_document', document, skip_nope=True))
 
@@ -824,14 +824,14 @@ class StaffSurfaceTest(KernelHostRequiredMixin, TestCase):
         self.assertTrue(self.backend.has_perm(self.plain, self.perm, self.doc, skip_staff=True))
         self.assertFalse(self.backend.has_perm(self.staff, self.perm, self.other))
         with self.assertNumQueries(1):
-            self.assertFalse(Document.objects.authorized(self.plain, self.change).exists())
-        self.assertEqual(set(Document.objects.authorized(self.staff, self.change).values_list('pk', flat=True)), {self.doc.pk})
-        self.assertEqual(set(Document.objects.authorized(self.plain, self.change, skip_staff=True).values_list('pk', flat=True)), {self.doc.pk})
+            self.assertFalse(Document.objects.permitted(self.plain, self.change).exists())
+        self.assertEqual(set(Document.objects.permitted(self.staff, self.change).values_list('pk', flat=True)), {self.doc.pk})
+        self.assertEqual(set(Document.objects.permitted(self.plain, self.change, skip_staff=True).values_list('pk', flat=True)), {self.doc.pk})
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
         with self.assertNumQueries(1):
-            self.assertFalse(permitted.permitted(self.change, self.plain).exists())
-        self.assertEqual(set(permitted.permitted(self.change, self.staff).values_list('pk', flat=True)), {self.doc.pk})
-        self.assertEqual(set(permitted.permitted(self.change, self.plain, skip_staff=True).values_list('pk', flat=True)), {self.doc.pk})
+            self.assertFalse(permitted.permitted(self.plain, self.change).exists())
+        self.assertEqual(set(permitted.permitted(self.staff, self.change).values_list('pk', flat=True)), {self.doc.pk})
+        self.assertEqual(set(permitted.permitted(self.plain, self.change, skip_staff=True).values_list('pk', flat=True)), {self.doc.pk})
         handle = configured_catalog(DOCUMENT_BACKEND)
         denied = handle.permissions_for(self.plain, self.doc)
         self.assertIn('is_staff', str(denied.query))
@@ -859,11 +859,11 @@ class StaffSurfaceTest(KernelHostRequiredMixin, TestCase):
         self.assertTrue(self.backend.has_perm(self.superuser, self.perm, self.doc))
         self.assertFalse(self.backend.has_perm(self.superuser, self.perm, self.doc, skip_superuser=True))
         self.assertTrue(self.backend.has_perm(self.staff, self.perm, self.doc, skip_superuser=True))
-        self.assertFalse(Document.objects.authorized(self.superuser, self.change, skip_superuser=True).exists())
-        self.assertTrue(Document.objects.authorized(self.superuser, self.change).filter(pk=self.doc.pk).exists())
+        self.assertFalse(Document.objects.permitted(self.superuser, self.change, skip_superuser=True).exists())
+        self.assertTrue(Document.objects.permitted(self.superuser, self.change).filter(pk=self.doc.pk).exists())
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
-        self.assertFalse(permitted.permitted(self.change, self.superuser, skip_superuser=True).exists())
-        self.assertTrue(permitted.permitted(self.change, self.superuser).filter(pk=self.doc.pk).exists())
+        self.assertFalse(permitted.permitted(self.superuser, self.change, skip_superuser=True).exists())
+        self.assertTrue(permitted.permitted(self.superuser, self.change).filter(pk=self.doc.pk).exists())
 
     def test_lockfile_records_staff_and_the_override(self):
         handle = configured_catalog(DOCUMENT_BACKEND)
@@ -1017,7 +1017,7 @@ def _inquiry_flags(backend, handle, user, doc, change, perm, **flags):
     """
     permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
     listed = handle.permissions_for(user, doc, **flags)
-    return {'has_perm': backend.has_perm(user, perm, doc, **flags), 'authorized': Document.objects.authorized(user, change, **flags).filter(pk=doc.pk).exists(), 'permitted': permitted.permitted(change, user, **flags).filter(pk=doc.pk).exists(), 'reverse': user.pk in set(doc.get_permitted_users(change, **flags).values_list('pk', flat=True)), 'enumerated': perm in backend.get_all_permissions(user, doc, **flags), 'permissions_for': change.pk in set(listed.values_list('pk', flat=True))}
+    return {'has_perm': backend.has_perm(user, perm, doc, **flags), 'authorized': Document.objects.permitted(user, change, **flags).filter(pk=doc.pk).exists(), 'permitted': permitted.permitted(user, change, **flags).filter(pk=doc.pk).exists(), 'reverse': user.pk in set(doc.get_permitted_users(change, **flags).values_list('pk', flat=True)), 'enumerated': perm in backend.get_all_permissions(user, doc, **flags), 'permissions_for': change.pk in set(listed.values_list('pk', flat=True))}
 
 class SuperuserSurfaceTest(KernelHostRequiredMixin, TestCase):
     """Active and inactive superusers, with and without the override."""

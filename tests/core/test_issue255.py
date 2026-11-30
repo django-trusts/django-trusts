@@ -1039,7 +1039,7 @@ class AlongReverseSurfaceTest(KernelHostRequiredMixin, TransactionTestCase):
                 self.assertEqual(backend.get_group_permissions(alice, child), {code})
                 self.assertEqual(backend.get_group_permissions(alice, past), set())
                 self.assertEqual(backend.get_group_permissions(outsider, child), set())
-                self.assertEqual(set(Desk.objects.permitted(code, alice)), {root, child})
+                self.assertEqual(set(Desk.objects.permitted(alice, code)), {root, child})
 
     def test_terminal_m2m_permission_along_agrees_at_bound_and_one_past(self):
         User = get_user_model()
@@ -1102,7 +1102,7 @@ class AlongReverseSurfaceTest(KernelHostRequiredMixin, TransactionTestCase):
                 self.assertNotIn(code, backend.get_all_permissions(alice, past))
                 self.assertNotIn(code, backend.get_all_permissions(bob, child))
                 self.assertEqual(backend.get_group_permissions(alice, child), set())
-                self.assertEqual(set(Shelf.objects.permitted(code, alice)), {root, child})
+                self.assertEqual(set(Shelf.objects.permitted(alice, code)), {root, child})
 
     def test_suffix_content_reverse_agrees_at_bound_and_one_past(self):
         User = get_user_model()
@@ -1255,5 +1255,5 @@ class AlongReverseSurfaceTest(KernelHostRequiredMixin, TransactionTestCase):
                 self.assertNotIn(inactive.pk, on_mid)
                 self.assertNotIn(superuser.pk, on_past)
                 self.assertTrue(superuser.has_perm(code, past))
-                self.assertEqual(set(Place.objects.permitted(code, alice)), {mid, leaf})
-                self.assertEqual(set(Place.objects.permitted(code, bob)), {root, mid})
+                self.assertEqual(set(Place.objects.permitted(alice, code)), {mid, leaf})
+                self.assertEqual(set(Place.objects.permitted(bob, code)), {root, mid})

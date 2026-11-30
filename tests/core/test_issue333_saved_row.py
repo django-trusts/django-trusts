@@ -171,7 +171,7 @@ class SavedRowPermittedUsersTest(TransactionTestCase):
                         }
                         with self.subTest(code=code, user=user.username):
                             listed = SavedNote.objects.permitted(
-                                PERM, user, conditions=(code,),
+                                user, PERM, conditions=(code,),
                             )
                             self.assertEqual(
                                 set(listed.values_list('pk', flat=True)),

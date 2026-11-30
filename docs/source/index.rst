@@ -86,7 +86,7 @@ The application owns its protected content and trust models.
        title = models.CharField(max_length=200)
        confidential = models.BooleanField(default=False)
 
-       # Document.objects.filter(...).permitted(permission, user) chains.
+       # Document.objects.filter(...).permitted(user, permission) chains.
        objects = DocumentQuerySet.as_manager()
 
 
@@ -165,12 +165,11 @@ the same queryset with ``from_queryset``:
 ``PermittedManager = Manager.from_queryset(PermittedQuerySet)`` are the
 concrete forms when no custom queryset is required. Plain
 ``user.has_perm(permission, document)`` object checks do not require
-either one. ``.authorized(user, permission, extra_q=None)`` remains the lower-level instance
-projection. It accepts a permission instance rather than a permission
-string and does not select named conditions. ``.permitted(permission, user,
-conditions=())`` is the public content-list inquiry and keeps the same
-registered user conditions, overrides, and relationship grants as the object
-check.
+either one. ``.permitted(user, permission, conditions=(), *, extra_q=None)``
+is the content-list inquiry. A string or saved ``auth.Permission`` keeps
+the registered user conditions, overrides, and relationship grants as the
+object check. A saved application-owned terminal matches by primary key.
+``extra_q`` is an optional ``Q`` ANDed in the same statement.
 
 ``PermittedUsersMixin`` adds
 ``document.get_permitted_users(permission)``, which returns the users whose
