@@ -593,7 +593,7 @@ class OrdinaryReverseOneToOneGrantTest(TransactionTestCase):
             self.assertFalse(bare.has_perm(self.code, self.foreign))
             self.assertEqual(list(self.Repository.objects.permitted(self.read, bare)), [])
 
-    def test_policy_lock_uses_the_prefix_and_has_no_delegation(self):
+    def test_lockfile_uses_the_prefix_and_has_no_delegation(self):
         document = yaml.safe_load(render_configured_policy(self.handle))
         content = document['backends'][0]['contents'][0]
         trust = content['trusts'][0]
@@ -817,7 +817,7 @@ class DelegatedAuthorityLiveTest(TestCase):
         relationship.allowed_permissions.add(self.change)
         self.assertFalse(self.second_delegate.has_perm('myapp.change_document', self.document))
 
-    def test_policy_lock_exports_delegation_and_correlated_sql(self):
+    def test_lockfile_exports_delegation_and_correlated_sql(self):
         handle = _handle('tests.core.issue266.policy')
         handle.register(trust=DocumentGrant, user='user', permission='permission', content='document')
         handle.register(trust=DocumentDelegation, delegate='delegate', sponsor='sponsor', content='document', condition=lambda relationship, permission: relationship.allowed_permissions.contains(permission))

@@ -392,7 +392,7 @@ class AlongConditionTest(TransactionTestCase):
                 self.sponsor, self.code, self.sheets['C'],
             ))
 
-    def test_policy_sql_carries_the_condition(self):
+    def test_lockfile_carries_the_condition(self):
         handle = self._open('policy', (
             lambda t: t.node.inherits & t.node.parent, 4,
         ))

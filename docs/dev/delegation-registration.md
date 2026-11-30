@@ -239,7 +239,7 @@ The same correlated rule must drive:
 - permitted-content querysets;
 - permission enumeration;
 - inquiry for users from content; and
-- authorization-policy SQL and lockfiles.
+- Trusts lockfile.
 
 The implementation compiles the actor's direct branch and every correlated
 delegation branch into one queryset statement for each inquiry. An

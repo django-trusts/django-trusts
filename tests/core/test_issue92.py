@@ -24,7 +24,7 @@ from tests.support import (
     compiler,
 )
 from trusts.inspect.checks import CHECK_ID_ALONG_RENDERER, check_along_renderer
-from trusts.inspect.format import _format_policy_sql, _tokenize_policy_sql
+from trusts.inspect.format import _format_lockfile_sql, _tokenize_lockfile_sql
 from trusts.plan.aggregates import all_match
 from trusts.plan.walk import _render_reach_sql
 from trusts.compile.graph import Along
@@ -345,7 +345,7 @@ class _AlongProjectionMixin(object):
         for obj in denied_rows:
             self.assertFalse(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), obj))
         expected = list(granted_rows)
-        qs = built_catalog(registry).filter_authorized(Model.objects.order_by('pk'), self.alice, self.read)
+        qs = built_catalog(registry).filter_permitted(Model.objects.order_by('pk'), self.alice, self.read)
         self.assertIsInstance(qs, QuerySet)
         with self.assertNumQueries(0):
             sliced = qs[:max(1, len(expected))]
@@ -429,7 +429,7 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         registry = compiler()
         j = Ref(self.Grant)
         registry.register_relation(content=j.node, user=j.user, permission=j.permission, along=Along(j.node.parent, bound=16))
-        qs = built_catalog(registry).filter_authorized(self.Node.objects.order_by('pk'), self.alice, self.read)
+        qs = built_catalog(registry).filter_permitted(self.Node.objects.order_by('pk'), self.alice, self.read)
         self.assertEqual(_pks(qs), {a.pk, b.pk})
         self.assertNotIn(other.pk, _pks(qs))
         sql = str(qs.query)
@@ -464,7 +464,7 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         registry = compiler()
         j = Ref(self.Grant)
         registry.register_relation(content=j.node, user=j.user, permission=j.permission, along=Along(j.node.parent_links.parent, bound=4))
-        rows = list(built_catalog(registry).filter_authorized(self.Node.objects.order_by('pk'), self.alice, self.read))
+        rows = list(built_catalog(registry).filter_permitted(self.Node.objects.order_by('pk'), self.alice, self.read))
         pks = [row.pk for row in rows]
         self.assertEqual(pks.count(d.pk), 1)
         self.assertEqual(pks, sorted((a.pk, b.pk, c.pk, d.pk)))
@@ -515,7 +515,7 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         registry = compiler()
         j = Ref(self.Grant)
         registry.register_relation(content=j.node, user=j.user, permission=j.permission, along=Along(j.node.parent, bound=16))
-        forward = built_catalog(registry).filter_authorized(self.Node.objects.order_by('pk'), self.alice, self.read)
+        forward = built_catalog(registry).filter_permitted(self.Node.objects.order_by('pk'), self.alice, self.read)
         reverse, reverse_pks = self._locked_user_pks(registry, b)
         self.assertEqual(reverse_pks, [self.alice.pk])
         for queryset in (forward, reverse.order_by('pk')):
@@ -524,9 +524,9 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
 
     def _assert_formatted_executes_like(self, queryset):
         raw, params = queryset.query.sql_with_params()
-        formatted = _format_policy_sql(raw)
-        self.assertEqual([text for text, _spaced in _tokenize_policy_sql(raw)], [text for text, _spaced in _tokenize_policy_sql(formatted)])
-        self.assertEqual(formatted, _format_policy_sql(formatted))
+        formatted = _format_lockfile_sql(raw)
+        self.assertEqual([text for text, _spaced in _tokenize_lockfile_sql(raw)], [text for text, _spaced in _tokenize_lockfile_sql(formatted)])
+        self.assertEqual(formatted, _format_lockfile_sql(formatted))
         self.assertIn('\n', formatted)
         self.assertIn('WITH RECURSIVE', formatted)
         self.assertIn('UNION ALL', formatted)
@@ -543,10 +543,10 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         column = quote('n')
         raw = "SELECT {table}.{column}, 'it''s AND' FROM (SELECT %s AS {column}) AS {table} LEFT OUTER JOIN (SELECT %s AS {column}) AS {other} ON {table}.{column} = {other}.{column} WHERE {table}.{column} = %s AND 'it''s AND' = %s".format(table=table, other=other, column=column)
         params = ('keep', 'keep', 'keep', "it's AND")
-        formatted = _format_policy_sql(raw)
+        formatted = _format_lockfile_sql(raw)
         self.assertIn('LEFT OUTER JOIN', formatted)
         self.assertIn("'it''s AND'", formatted)
-        self.assertEqual([text for text, _spaced in _tokenize_policy_sql(raw)], [text for text, _spaced in _tokenize_policy_sql(formatted)])
+        self.assertEqual([text for text, _spaced in _tokenize_lockfile_sql(raw)], [text for text, _spaced in _tokenize_lockfile_sql(formatted)])
         self.assertEqual(self._sql_rows(raw, params), self._sql_rows(formatted, params))
 
     def _sql_rows(self, sql, params):
@@ -639,13 +639,13 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         self.assertTrue(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), left))
         self.assertTrue(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), deeper))
         self.assertFalse(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), dangling))
-        authorized = _pks(built_catalog(registry).filter_authorized(self.Node.objects.all(), self.alice, self.read))
+        authorized = _pks(built_catalog(registry).filter_permitted(self.Node.objects.all(), self.alice, self.read))
         self.assertEqual(len(authorized), len(authorized))
         self.assertIn(self_node.pk, authorized)
         edge_reg = compiler()
         edge_reg.register_relation(content=j.node, user=j.user, permission=j.permission, along=Along(j.node.parent_links.parent, bound=16))
         self.assertTrue(built_catalog(edge_reg).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), diamond))
-        self.assertEqual(list(built_catalog(edge_reg).filter_authorized(self.Node.objects.filter(title='diamond'), self.alice, self.read)), [diamond])
+        self.assertEqual(list(built_catalog(edge_reg).filter_permitted(self.Node.objects.filter(title='diamond'), self.alice, self.read)), [diamond])
         cut = compiler()
         cut.register_relation(content=j.node, user=j.user, permission=j.permission, along=Along(j.node.parent, bound=1))
         self.assertTrue(built_catalog(cut).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), left))
@@ -653,7 +653,7 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         empty = compiler()
         empty.register_relation(content=j.node, user=j.user, permission=j.permission, along=Along(j.node.parent, bound=16))
         self.assertFalse(built_catalog(empty).has_perm(self.bob, '%s.%s' % (self.read.content_type.app_label, self.read.codename), top))
-        self.assertEqual(list(built_catalog(empty).filter_authorized(self.Node.objects.all(), self.bob, self.read)), [])
+        self.assertEqual(list(built_catalog(empty).filter_permitted(self.Node.objects.all(), self.bob, self.read)), [])
 
     def test_suffix_shapes_and_shared_row(self):
         folder_a = self.Node.objects.create(title='fa')
@@ -722,7 +722,7 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         self.assertTrue(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), child))
         self.assertTrue(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), direct))
         self.assertFalse(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), other))
-        sql = str(built_catalog(registry).filter_authorized(self.Node.objects.all(), self.alice, self.read).query).upper()
+        sql = str(built_catalog(registry).filter_permitted(self.Node.objects.all(), self.alice, self.read).query).upper()
         self.assertIn(' OR ', sql)
         self.assertIn('WITH RECURSIVE', sql)
         self.assertIn('EXISTS', sql)
@@ -743,12 +743,12 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         registry = compiler()
         j = Ref(self.Grant)
         registry.register_relation(content=j.node, user=j.user, permission=j.permission)
-        sql = str(built_catalog(registry).filter_authorized(self.Node.objects.all(), self.alice, self.read).query).upper()
+        sql = str(built_catalog(registry).filter_permitted(self.Node.objects.all(), self.alice, self.read).query).upper()
         self.assertIn('EXISTS', sql)
         self.assertNotIn('WITH RECURSIVE', sql)
         self.assertTrue(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), node))
         self.assertFalse(built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), other))
-        self.assertEqual(list(built_catalog(registry).filter_authorized(self.Node.objects.order_by('pk'), self.alice, self.read)), [node])
+        self.assertEqual(list(built_catalog(registry).filter_permitted(self.Node.objects.order_by('pk'), self.alice, self.read)), [node])
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class AlongToFieldAndUuidTest(_AlongProjectionMixin, TransactionTestCase):
@@ -916,7 +916,7 @@ class AlongRuntimeGateTest(TransactionTestCase):
             with self.assertRaises(TrustsConfigurationError) as ctx:
                 expr.as_sql(sql_compiler, maria)
             self.assertEqual(str(ctx.exception), 'Along reachability requires a recursive CTE on Django sqlite3, postgresql, or mysql; got ENGINE=%r vendor=%r alias=%r.' % ('django.db.backends.mysql', 'mysql', 'maria'))
-            rendered_qs = built_catalog(registry).filter_authorized(Node.objects.all(), alice, read)
+            rendered_qs = built_catalog(registry).filter_permitted(Node.objects.all(), alice, read)
             rendered = str(rendered_qs.query)
             self.assertIn('WITH RECURSIVE', rendered.upper())
             self.assertIn('UNION ALL', rendered.upper())

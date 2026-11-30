@@ -29,8 +29,8 @@ from trusts.inspect.snapshot import (
     _json_const,
 )
 from trusts.inspect.yaml import (
-    PolicyYamlDumper,
-    dump_policy_yaml,
+    LockfileYamlDumper,
+    dump_lockfile_yaml,
 )
 from tests.support import render_configured_policy
 
@@ -45,7 +45,7 @@ GOLDEN_COMPOSITION = (
 
 _PROBE = r"""
 import hashlib, sys
-from trusts.inspect.yaml import dump_policy_yaml
+from trusts.inspect.yaml import dump_lockfile_yaml
 doc = {
     "schema_version": 1,
     "database": {"engine": "django.db.backends.sqlite3"},
@@ -68,23 +68,23 @@ doc = {
     ],
     "trusts": [],
 }
-first = dump_policy_yaml(doc)
-second = dump_policy_yaml(doc)
+first = dump_lockfile_yaml(doc)
+second = dump_lockfile_yaml(doc)
 if first != second:
     sys.exit("repeat mismatch")
 sys.stdout.write(hashlib.sha256(first).hexdigest())
 """
 
 
-class PolicyYamlCodecTest(SimpleTestCase):
+class LockfileYamlCodecTest(SimpleTestCase):
     def test_dumper_is_the_pure_safe_dumper(self):
-        self.assertIs(PolicyYamlDumper.__mro__[1], yaml.dumper.SafeDumper)
-        self.assertTrue(PolicyYamlDumper.__mro__[1].__module__.startswith(
+        self.assertIs(LockfileYamlDumper.__mro__[1], yaml.dumper.SafeDumper)
+        self.assertTrue(LockfileYamlDumper.__mro__[1].__module__.startswith(
             'yaml.dumper',
         ))
         self.assertFalse(any(
             cls.__module__.startswith('yaml._yaml')
-            for cls in PolicyYamlDumper.__mro__
+            for cls in LockfileYamlDumper.__mro__
         ))
         self.assertEqual(yaml.__version__, '6.0.3')
 
@@ -142,8 +142,8 @@ class PolicyYamlCodecTest(SimpleTestCase):
         document = {
             'params': [{'const': _json_const(value)} for value in values],
         }
-        first = dump_policy_yaml(document)
-        second = dump_policy_yaml(document)
+        first = dump_lockfile_yaml(document)
+        second = dump_lockfile_yaml(document)
         self.assertEqual(first, second)
         self.assertNotIn(b'!!', first)
         self.assertNotIn(b'\n---', first)
@@ -164,9 +164,9 @@ class PolicyYamlCodecTest(SimpleTestCase):
         self.assertIs(yaml.safe_load(first)['params'][2]['const'], False)
 
     def test_writer_emits_block_collections_and_strip_literals(self):
-        block_map = dump_policy_yaml({'a': {'b': 1}})
-        block_seq = dump_policy_yaml({'items': [1, 2]})
-        literal = dump_policy_yaml({'sql': 'SELECT 1'})
+        block_map = dump_lockfile_yaml({'a': {'b': 1}})
+        block_seq = dump_lockfile_yaml({'items': [1, 2]})
+        literal = dump_lockfile_yaml({'sql': 'SELECT 1'})
         self.assertEqual(yaml.safe_load(block_map), {'a': {'b': 1}})
         self.assertEqual(yaml.safe_load(block_map.decode('utf-8')), {'a': {'b': 1}})
         self.assertEqual(yaml.safe_load(block_seq), {'items': [1, 2]})

@@ -24,10 +24,10 @@ from tests.core import kernel_host_listed
 from tests.kernel_host.backends import HostTrustModelBackend
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
-from trusts.backends import policy_document
+from trusts.backends import build_lockfile
 from trusts.errors import TrustsConfigurationError
-from trusts.inspect.snapshot import CHECK_ID_POLICY_LOCK, CONVENTIONAL_LOCKFILE_NAME, check_policy_sql_lockfile, render_policy_sql_bytes
-from trusts.inspect.yaml import dump_policy_yaml
+from trusts.inspect.snapshot import CHECK_ID_LOCKFILE, CONVENTIONAL_LOCKFILE_NAME, check_lockfile, render_lockfile
+from trusts.inspect.yaml import dump_lockfile_yaml
 GOLDEN_SQLITE = Path(__file__).with_name('golden_document_sqlite.yaml').read_bytes()
 GOLDEN_CONSTANTS = Path(__file__).with_name('golden_condition_constants_sqlite.yaml').read_bytes()
 GOLDEN_ALONG = Path(__file__).with_name('golden_along_sqlite.yaml').read_bytes()
@@ -287,9 +287,9 @@ def _constant_family_handle():
     return handle
 
 def _e009():
-    return [item for item in django_checks.run_checks() if item.id == CHECK_ID_POLICY_LOCK]
+    return [item for item in django_checks.run_checks() if item.id == CHECK_ID_LOCKFILE]
 
-class PolicySqlGoldenTest(SimpleTestCase):
+class LockfileGoldenTest(SimpleTestCase):
 
     def test_sqlite_document_matches_the_guide_bytes(self):
         payload = render_configured_policy(_document_handle())
@@ -440,7 +440,7 @@ class PolicySqlGoldenTest(SimpleTestCase):
             '$permission.code in permissions',
         )
         for text in samples:
-            payload = dump_policy_yaml({'condition': text})
+            payload = dump_lockfile_yaml({'condition': text})
             loaded = yaml.safe_load(payload.decode('utf-8'))
             self.assertEqual(loaded['condition'], text)
             self.assertIn(b'\ncondition: "', b'\n' + payload)
@@ -562,7 +562,7 @@ class PolicySqlGoldenTest(SimpleTestCase):
         )
         with listed_relationship((handle,)):
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                render_policy_sql_bytes(alias='other')
+                render_lockfile(alias='other')
         self.assertIn("'other'", str(ctx.exception))
         self.assertIn('tests.unsupported_backend', str(ctx.exception))
 
@@ -602,16 +602,16 @@ class PolicySqlGoldenTest(SimpleTestCase):
             '(user == user and other == other) or permission == permission',
         )
 
-class PolicySqlCommandTest(SimpleTestCase):
+class LockfileCommandTest(SimpleTestCase):
 
     def test_lock_writes_the_same_bytes_as_stdout(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(target)):
+            with override_settings(TRUSTS_LOCKFILE=str(target)):
                 locked = StringIO()
-                call_command('trusts_policy_sql', lock=True, stdout=locked)
+                call_command('trusts_lockfile', lock=True, stdout=locked)
                 printed = StringIO()
-                call_command('trusts_policy_sql', stdout=printed)
+                call_command('trusts_lockfile', stdout=printed)
             file_bytes = target.read_bytes()
             self.assertEqual(locked.getvalue().encode('utf-8'), file_bytes)
             self.assertEqual(printed.getvalue().encode('utf-8'), file_bytes)
@@ -620,24 +620,24 @@ class PolicySqlCommandTest(SimpleTestCase):
     def test_database_override_is_not_stored_and_bad_alias_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(target)):
+            with override_settings(TRUSTS_LOCKFILE=str(target)):
                 stdout = StringIO()
-                call_command('trusts_policy_sql', database='default', stdout=stdout)
+                call_command('trusts_lockfile', database='default', stdout=stdout)
                 document = yaml.safe_load(stdout.getvalue())
                 self.assertEqual(list(document['database']), ['engine'])
                 self.assertEqual(document['database']['engine'], 'django.db.backends.sqlite3')
                 self.assertNotIn('default', stdout.getvalue())
                 with self.assertRaises(CommandError):
-                    call_command('trusts_policy_sql', database='missing-alias', lock=True, stdout=StringIO())
+                    call_command('trusts_lockfile', database='missing-alias', lock=True, stdout=StringIO())
             self.assertFalse(target.exists())
 
     def test_lock_does_not_create_a_missing_parent(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp) / 'missing-parent'
             target = parent / CONVENTIONAL_LOCKFILE_NAME
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(target)):
+            with override_settings(TRUSTS_LOCKFILE=str(target)):
                 with self.assertRaises(CommandError):
-                    call_command('trusts_policy_sql', lock=True, stdout=StringIO())
+                    call_command('trusts_lockfile', lock=True, stdout=StringIO())
             self.assertFalse(parent.exists())
 
     def test_render_failure_writes_no_file(self):
@@ -651,61 +651,61 @@ class PolicySqlCommandTest(SimpleTestCase):
                 'bare': {'NAME': ':memory:'},
             }
             with override_settings(
-                TRUSTS_POLICY_LOCKFILE=str(target),
+                TRUSTS_LOCKFILE=str(target),
                 DATABASES=databases,
             ):
                 with self.assertRaises(CommandError) as ctx:
                     call_command(
-                        'trusts_policy_sql', database='bare', lock=True,
+                        'trusts_lockfile', database='bare', lock=True,
                         stdout=StringIO(),
                     )
             self.assertIn('no DATABASES ENGINE', str(ctx.exception))
             self.assertIn('bare', str(ctx.exception))
             self.assertFalse(target.exists())
 
-class PolicySqlCheckTest(SimpleTestCase):
+class LockfileCheckTest(SimpleTestCase):
 
-    def test_policy_document_matches_the_lockfile_and_one_backend(self):
+    def test_build_lockfile_matches_the_lockfile_and_one_backend(self):
         if not kernel_host_listed():
             self.skipTest('kernel-only host path is not listed on the pair')
-        whole = policy_document()
-        self.assertEqual(yaml.safe_load(render_policy_sql_bytes()), whole)
-        part = DocumentBackend().policy_document()
-        self.assertEqual(policy_document(DOCUMENT_BACKEND), part)
+        whole = build_lockfile()
+        self.assertEqual(yaml.safe_load(render_lockfile()), whole)
+        part = DocumentBackend().build_lockfile()
+        self.assertEqual(build_lockfile(DOCUMENT_BACKEND), part)
         self.assertEqual(part['schema_version'], whole['schema_version'])
         self.assertEqual(part['database'], whole['database'])
         self.assertEqual(len(part['backends']), 1)
         path = part['backends'][0]['path']
         matched = [row for row in whole['backends'] if row['path'] == path]
         self.assertEqual(matched, part['backends'])
-        host = HostTrustModelBackend().policy_document()
+        host = HostTrustModelBackend().build_lockfile()
         self.assertEqual(host['database'], whole['database'])
         self.assertEqual(host['backends'], [])
         self.assertNotEqual(host['backends'], whole['backends'])
         with self.assertRaises(TypeError):
-            policy_document(backend=DocumentBackend)
+            build_lockfile(backend=DocumentBackend)
 
-    def test_policy_document_rejects_a_non_trusts_backend(self):
+    def test_build_lockfile_rejects_a_non_trusts_backend(self):
         path = 'django.contrib.auth.backends.ModelBackend'
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            policy_document(backend=path)
+            build_lockfile(backend=path)
         self.assertEqual(
             str(ctx.exception),
             'backend %r is not a Trusts backend.' % path,
         )
 
     def test_e009_is_a_model_check(self):
-        self.assertEqual(check_policy_sql_lockfile.tags, (django_checks.Tags.models,))
+        self.assertEqual(check_lockfile.tags, (django_checks.Tags.models,))
 
     def test_missing_conventional_lockfile_emits_no_e009(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with override_settings(BASE_DIR=tmp, TRUSTS_POLICY_LOCKFILE=None, TRUSTS_POLICY_DATABASE=None):
+            with override_settings(BASE_DIR=tmp, TRUSTS_LOCKFILE=None, TRUSTS_LOCKFILE_DATABASE=None):
                 self.assertEqual(_e009(), [])
 
     def test_explicit_missing_file_is_e009(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(target), TRUSTS_POLICY_DATABASE=None):
+            with override_settings(TRUSTS_LOCKFILE=str(target), TRUSTS_LOCKFILE_DATABASE=None):
                 errors = _e009()
         self.assertEqual(len(errors), 1)
         self.assertIn('missing', errors[0].msg)
@@ -713,9 +713,9 @@ class PolicySqlCheckTest(SimpleTestCase):
     def test_one_byte_edit_and_old_semantic_document_fail_e009(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
-            payload = render_policy_sql_bytes()
+            payload = render_lockfile()
             target.write_bytes(payload)
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(target), TRUSTS_POLICY_DATABASE=None):
+            with override_settings(TRUSTS_LOCKFILE=str(target), TRUSTS_LOCKFILE_DATABASE=None):
                 self.assertEqual(_e009(), [])
                 edited = bytearray(payload)
                 edited[10] = edited[10] ^ 1
@@ -726,35 +726,35 @@ class PolicySqlCheckTest(SimpleTestCase):
                 target.write_text(json.dumps({'schema_version': 1, 'compiler_version': 1, 'handles': [], 'family': 'relationship', 'fingerprint': 'sha256:' + 'ab' * 32}), encoding='utf-8')
                 incompatible = _e009()
         self.assertEqual(len(incompatible), 1)
-        self.assertEqual(incompatible[0].id, CHECK_ID_POLICY_LOCK)
+        self.assertEqual(incompatible[0].id, CHECK_ID_LOCKFILE)
         self.assertIn('bytes differ', incompatible[0].msg)
 
     def test_conventional_absence_is_quiet_before_database_resolution(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with override_settings(BASE_DIR=tmp, TRUSTS_POLICY_LOCKFILE=None, TRUSTS_POLICY_DATABASE=''):
+            with override_settings(BASE_DIR=tmp, TRUSTS_LOCKFILE=None, TRUSTS_LOCKFILE_DATABASE=''):
                 self.assertEqual(_e009(), [])
-            with override_settings(BASE_DIR=tmp, TRUSTS_POLICY_LOCKFILE=None, TRUSTS_POLICY_DATABASE='missing-alias'):
+            with override_settings(BASE_DIR=tmp, TRUSTS_LOCKFILE=None, TRUSTS_LOCKFILE_DATABASE='missing-alias'):
                 self.assertEqual(_e009(), [])
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
             target.write_bytes(b'{}\n')
-            with override_settings(BASE_DIR=tmp, TRUSTS_POLICY_LOCKFILE=None, TRUSTS_POLICY_DATABASE='missing-alias'):
+            with override_settings(BASE_DIR=tmp, TRUSTS_LOCKFILE=None, TRUSTS_LOCKFILE_DATABASE='missing-alias'):
                 present = _e009()
         self.assertEqual(len(present), 1)
         self.assertIn('missing-alias', present[0].msg)
         with tempfile.TemporaryDirectory() as tmp:
             explicit = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit), TRUSTS_POLICY_DATABASE='missing-alias'):
+            with override_settings(TRUSTS_LOCKFILE=str(explicit), TRUSTS_LOCKFILE_DATABASE='missing-alias'):
                 errors = _e009()
         self.assertEqual(len(errors), 1)
         self.assertIn('missing-alias', errors[0].msg)
 
     def test_relative_explicit_path_is_e009(self):
-        with override_settings(TRUSTS_POLICY_LOCKFILE=CONVENTIONAL_LOCKFILE_NAME, TRUSTS_POLICY_DATABASE=None):
+        with override_settings(TRUSTS_LOCKFILE=CONVENTIONAL_LOCKFILE_NAME, TRUSTS_LOCKFILE_DATABASE=None):
             errors = _e009()
         self.assertEqual(len(errors), 1)
         self.assertIn('absolute', errors[0].msg)
 
-class PolicySqlSentinelTest(SimpleTestCase):
+class LockfileRenderSentinelTest(SimpleTestCase):
 
     def test_uuid_pk_and_non_integer_target_export(self):
         actor_handle = _handle('documents.backends.ActorBackend')
@@ -784,7 +784,7 @@ class PolicySqlSentinelTest(SimpleTestCase):
         self.assertNotIn('$permission.id', content['permitted']['params'])
         self.assertEqual(content['permitted']['sql'].count('%s'), len(content['permitted']['params']))
 
-class PolicySqlConstantTest(SimpleTestCase):
+class LockfileConstantTest(SimpleTestCase):
 
     def test_supported_constant_families_match_golden_and_round_trip(self):
         payload = render_configured_policy(_constant_family_handle())

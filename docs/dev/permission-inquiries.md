@@ -86,11 +86,11 @@ content model. The codename is not parsed into an action and a model name.
 `read_pull_request` on `PullRequest` stays that codename; it is not looked
 up as model `request`.
 
-`authorization_required`, `.permitted()`, `has_perm`, and
+`permission_required`, `.permitted()`, `has_perm`, and
 `get_permitted_users` use this rule for string permission codes: the app
 label and codename come from the string, and the model comes from the object
 being checked. `.permitted()` is the queryset form of the
-`authorization_required` inquiry, not a second codec.
+`permission_required` inquiry, not a second codec.
 
 A saved `auth.Permission` instance is bound by its primary key. Building
 that queryset does not read `permission.content_type`. The [content-type boundary](../source/security-audit.md#permission-content-type)
@@ -126,7 +126,7 @@ Backend order does not change the condition.
 
 The queryset supplies the protected content model. The method uses the same
 normalized `register()` plans and named-condition registry as
-`authorization_required()`. Application code does not need a preliminary
+`permission_required()`. Application code does not need a preliminary
 `Permission.objects.get()`.
 
 For every participating backend, the method compiles:
@@ -178,7 +178,7 @@ Return an empty queryset when:
   application label.
 
 A string whose application label does not match the model is that second
-case. `authorization_required` still validates its declaration arguments
+case. `permission_required` still validates its declaration arguments
 when the view is decorated.
 
 ### Non-goals
@@ -238,7 +238,7 @@ instance method still returns a normal user queryset, so downstream
 Queryset-valued content or permission inputs are deliberately deferred. They
 would require explicit ANY/ALL quantifiers, including separate quantifiers when
 both axes are querysets, defined empty-set behavior, and additional
-authorization-policy lockfile rules.
+Trusts lockfile rules.
 
 ### Candidate users
 
@@ -352,12 +352,12 @@ permission lookup. Registered relationship conditions and named filters remain
 inside the applicable branch. Multiple paths and multiple backends OR together;
 duplicate users collapse with `DISTINCT`.
 
-In this implementation snapshot, policy output included a
+In this implementation snapshot, lockfile output included a
 `get_permitted_users` statement for each applicable backend/content pair,
 with candidate-user, permission, content, and named-filter parameter roles
-represented in the generated authorization-policy SQL. These are historical
+represented in the generated lockfile. These are historical
 output details, not a format contract; see the
-[policy-output record](permission-policy-sql.rst). That recorded key is not the
+[policy-output record](trusts-lockfile.rst). That recorded key is not the
 optional manager method `User.objects.permitted(content, perm)`, and
 it is not the existing `permitted` operation, which means user-to-content.
 
@@ -413,7 +413,7 @@ Implementation must cover:
 - an unsupported object-permission backend failing before SQL;
 - database routing and cross-database rejection;
 - zero-SQL construction and one-query evaluation;
-- authorization-policy SQL and lockfile output;
+- Trusts lockfile output;
 - identical content-adapter and default-user-manager-adapter results;
 - preservation of an application's existing user manager and queryset class;
 - Python 3.12--3.14, package, and exact-Zero pairing CI.

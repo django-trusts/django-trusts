@@ -28,7 +28,7 @@ from tests.support import (
 from trusts.backends import TrustModelBackendMixin
 from trusts.plan import rewrites as bind_once_module
 from trusts.compile.graph import Along, Ref
-from trusts.decorators import authorization_required, filter_by_permitted_content
+from trusts.decorators import permission_required, filter_by_permitted_content
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.functions import Reachable
 from trusts.models import (
@@ -3132,7 +3132,7 @@ class ViaInquiryParityTest(TransactionTestCase):
                 pk=user.pk,
             ).exists()
 
-            @authorization_required(self.Task, self.code)
+            @permission_required(self.Task, self.code)
             def view(request, pk):
                 return 'ok'
 
@@ -3158,7 +3158,7 @@ class ViaInquiryParityTest(TransactionTestCase):
             'get_permitted_users': reached,
             'filter_by_permitted_content': folders,
             'common_permissions': listed,
-            'authorization_required': guarded,
+            'permission_required': guarded,
         }
 
     def test_six_inquiries_agree(self):
@@ -4304,7 +4304,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
                 ).values_list('pk', flat=True)
             )
 
-            @authorization_required(self.Sheet, self.code, ('kept',))
+            @permission_required(self.Sheet, self.code, ('kept',))
             def view(request, pk):
                 return 'ok'
 
@@ -4320,7 +4320,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
             'permitted': permitted,
             'get_permitted_users': user.pk in reached,
             'filter_by_permitted_content': listed,
-            'authorization_required': guarded,
+            'permission_required': guarded,
             'reached': reached,
             'get_all_permissions': complete,
             'get_group_permissions': grouped,
@@ -4361,7 +4361,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
                             'permitted',
                             'get_permitted_users',
                             'filter_by_permitted_content',
-                            'authorization_required',
+                            'permission_required',
                         )
                     }
                     self.assertEqual(set(filtered.values()), {expected}, answers)
@@ -4504,7 +4504,7 @@ class SameCandidateRowTest(TransactionTestCase):
                 content=self.Sheet, conditions=('kept',),
             ).values_list('pk', flat=True))
 
-            @authorization_required(self.Sheet, self.code, ('kept',))
+            @permission_required(self.Sheet, self.code, ('kept',))
             def view(request, pk):
                 return 'ok'
 
@@ -4519,7 +4519,7 @@ class SameCandidateRowTest(TransactionTestCase):
             'has_perm': has,
             'permitted': sheet.pk in permitted,
             'get_permitted_users': user.pk in reached,
-            'authorization_required': guarded,
+            'permission_required': guarded,
             'listed': listed,
             'get_all_permissions': complete,
             'get_group_permissions': grouped,
@@ -4531,7 +4531,7 @@ class SameCandidateRowTest(TransactionTestCase):
             key: answers[key]
             for key in (
                 'has_perm', 'permitted', 'get_permitted_users',
-                'authorization_required',
+                'permission_required',
             )
         }
         self.assertEqual(set(filtered.values()), {allowed}, answers)
@@ -4684,7 +4684,7 @@ class SameCandidateRowTest(TransactionTestCase):
                         content=Page, conditions=('kept',),
                     ).values_list('pk', flat=True))
 
-                    @authorization_required(Page, code, ('kept',))
+                    @permission_required(Page, code, ('kept',))
                     def view(request, pk):
                         return 'ok'
 
@@ -4700,13 +4700,13 @@ class SameCandidateRowTest(TransactionTestCase):
                         'has_perm': has,
                         'permitted': permitted,
                         'get_permitted_users': reached,
-                        'authorization_required': guarded,
+                        'permission_required': guarded,
                     },
                     {
                         'has_perm': allowed,
                         'permitted': allowed,
                         'get_permitted_users': allowed,
-                        'authorization_required': allowed,
+                        'permission_required': allowed,
                     },
                 )
                 self.assertEqual(listed, offices)
@@ -4876,7 +4876,7 @@ class PrefixOccurrenceTest(TransactionTestCase):
                     content=Doc, conditions=('kept',),
                 ).values_list('pk', flat=True))
 
-                @authorization_required(Doc, code, ('kept',))
+                @permission_required(Doc, code, ('kept',))
                 def view(request, pk):
                     return 'ok'
 
@@ -4964,7 +4964,7 @@ def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes)
             content=content_model, conditions=('kept',),
         ).values_list('pk', flat=True))
 
-        @authorization_required(content_model, code, ('kept',))
+        @permission_required(content_model, code, ('kept',))
         def view(request, pk):
             return 'ok'
 
@@ -4977,7 +4977,7 @@ def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes)
         'has_perm': has,
         'permitted': permitted,
         'get_permitted_users': reached,
-        'authorization_required': guarded,
+        'permission_required': guarded,
     }, listed
 
 
@@ -5170,7 +5170,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                                 'has_perm': allowed,
                                 'permitted': allowed,
                                 'get_permitted_users': allowed,
-                                'authorization_required': allowed,
+                                'permission_required': allowed,
                             }, label)
                         self.assertEqual(
                             listed, {office.pk} if allowed_name else set(),
@@ -5346,7 +5346,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                             'has_perm': allowed,
                             'permitted': allowed,
                             'get_permitted_users': allowed,
-                            'authorization_required': allowed,
+                            'permission_required': allowed,
                         }, label)
                     self.assertEqual(listed, {parent.pk})
 
@@ -5545,7 +5545,7 @@ class ToManyPrefixSliceTest(TransactionTestCase):
         The ordinary grant walks too, so the sheet uses that handoff
         match and not the second comparison on the page. ``has_perm``,
         ``.permitted()``, ``get_permitted_users`` and
-        ``authorization_required`` allow the high page, and the drawer
+        ``permission_required`` allow the high page, and the drawer
         listing is that page's drawer.
         """
         report = _to_many_answers(True)
@@ -5620,7 +5620,7 @@ def _denied_answers():
         'has_perm': False,
         'permitted': False,
         'get_permitted_users': False,
-        'authorization_required': False,
+        'permission_required': False,
     }
 
 
@@ -5629,7 +5629,7 @@ def _same_row_kept():
         'has_perm': True,
         'permitted': True,
         'get_permitted_users': True,
-        'authorization_required': True,
+        'permission_required': True,
     }
     denied = {key: False for key in allowed}
     return {

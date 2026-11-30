@@ -472,7 +472,7 @@ class _TerminalProjectionMixin(object):
         self.assertEqual(_pks(built_catalog(registry).permissions_for(self.alice, granted)), {self.read.pk})
         self.assertEqual(_pks(built_catalog(registry).permissions_for(self.alice, other)), {self.write.pk})
         expected = [granted, sibling]
-        qs = built_catalog(registry).filter_authorized(Model.objects.order_by('pk'), self.alice, self.read)
+        qs = built_catalog(registry).filter_permitted(Model.objects.order_by('pk'), self.alice, self.read)
         self.assertIsInstance(qs, QuerySet)
         with self.assertNumQueries(1):
             self.assertEqual(list(qs), expected)
@@ -805,8 +805,8 @@ class TrustsRegistryDependentGrammarToFieldTest(TransactionTestCase):
             self.assertFalse(built_catalog(registry).has_perm(alice, '%s.%s' % (read.content_type.app_label, read.codename), img_b1))
             self.assertFalse(built_catalog(registry).has_perm(bob, '%s.%s' % (read.content_type.app_label, read.codename), img_a1))
             self.assertFalse(built_catalog(registry).has_perm(alice, '%s.%s' % (write.content_type.app_label, write.codename), img_a1))
-            sql = str(built_catalog(registry).filter_authorized(CodedImage.objects.order_by('pk'), alice, read).query).lower()
+            sql = str(built_catalog(registry).filter_permitted(CodedImage.objects.order_by('pk'), alice, read).query).lower()
             self.assertIn('exists', sql)
             self.assertIn('holder', sql)
             with self.assertNumQueries(1):
-                self.assertEqual(list(built_catalog(registry).filter_authorized(CodedImage.objects.order_by('pk'), alice, read)), [img_a1, img_a2])
+                self.assertEqual(list(built_catalog(registry).filter_permitted(CodedImage.objects.order_by('pk'), alice, read)), [img_a1, img_a2])

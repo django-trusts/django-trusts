@@ -40,7 +40,7 @@ class AuthorizedQuerySet(QuerySet):
             return self.none()
         return filter_listed(
             self, user,
-            ask=lambda item, skipped: item.authorized_grant_q(
+            ask=lambda item, skipped: item.complete_grant_q(
                 self, user, permission, skipped=skipped),
             backend=backend, skip_flags=skip_flags, extra_q=extra_q)
 

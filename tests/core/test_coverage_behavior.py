@@ -53,11 +53,11 @@ from trusts.inspect.checks import (
 )
 from trusts.plan.grammar import Symbol
 from trusts.plan.hops import concrete_model, content_model, require_instance
-from trusts.inspect.yaml import PolicyYamlError, dump_policy_yaml
+from trusts.inspect.yaml import LockfileYamlError, dump_lockfile_yaml
 from trusts.inspect.snapshot import (
-    check_policy_sql_lockfile,
+    check_lockfile,
     resolve_lockfile_path,
-    write_policy_lock,
+    write_lockfile,
 )
 from trusts.models import (
     AuthorizedQuerySet,
@@ -115,8 +115,8 @@ class BuilderSurfaceTest(SimpleTestCase):
         with self.assertRaises(PermissionConditionError):
             row.title.__rand__(1)
 
-    def test_policy_yaml_spells_floats_and_rejects_the_rest(self):
-        spelled = dump_policy_yaml({'n': 1e16, 'z': 0.0, 'neg': -0.0, 'one': 1.0})
+    def test_lockfile_yaml_spells_floats_and_rejects_the_rest(self):
+        spelled = dump_lockfile_yaml({'n': 1e16, 'z': 0.0, 'neg': -0.0, 'one': 1.0})
         self.assertIn(b'1.0e+16', spelled)
         self.assertIn(b'-0.0', spelled)
         self.assertTrue(spelled.endswith(b'\n'))
@@ -128,13 +128,13 @@ class BuilderSurfaceTest(SimpleTestCase):
         )
         for document in refused:
             with self.subTest(document=document):
-                with self.assertRaises(PolicyYamlError):
-                    dump_policy_yaml(document)
-        with self.assertRaisesRegex(PolicyYamlError, 'must be a list'):
-            dump_policy_yaml({'params': 'no'})
-        with self.assertRaisesRegex(PolicyYamlError, 'plain identifier'):
-            dump_policy_yaml({'user': {'bad-key': 1}})
-        spelled = dump_policy_yaml({
+                with self.assertRaises(LockfileYamlError):
+                    dump_lockfile_yaml(document)
+        with self.assertRaisesRegex(LockfileYamlError, 'must be a list'):
+            dump_lockfile_yaml({'params': 'no'})
+        with self.assertRaisesRegex(LockfileYamlError, 'plain identifier'):
+            dump_lockfile_yaml({'user': {'bad-key': 1}})
+        spelled = dump_lockfile_yaml({
             'params': ['$user.id', 1],
             'user': {'id': 1},
             'sql': 'SELECT 1',
@@ -801,7 +801,7 @@ class UncatalogedBackendTest(TestCase):
         self.assertEqual(backend.get_all_permissions(user, user), set())
         self.assertEqual(backend.get_group_permissions(user, user), set())
         self.assertIsNone(backend.permitted_users_predicate(user, 'auth.view_user'))
-        self.assertIsNone(backend.authorized_grant_q(User.objects.none(), user, user))
+        self.assertIsNone(backend.complete_grant_q(User.objects.none(), user, user))
         self.assertIsNone(backend.permitted_grant_q(
             User.objects.none(), user, 'auth.view_user',
         ))
@@ -819,7 +819,7 @@ class UncatalogedBackendTest(TestCase):
             )),
             [],
         )
-        document = backend.policy_document()
+        document = backend.build_lockfile()
         self.assertEqual(document['backends'], [])
 
 
@@ -1296,7 +1296,7 @@ class MissingDeclarationCheckTest(SimpleTestCase):
         ))
 
 
-class PolicyLockPermissionTest(SimpleTestCase):
+class LockfilePermissionTest(SimpleTestCase):
     """An unreadable lock path fails closed and does not write."""
 
     def test_unreadable_parent_is_permission_denied(self):
@@ -1307,7 +1307,7 @@ class PolicyLockPermissionTest(SimpleTestCase):
             location = resolve_lockfile_path(override=str(target))
             self.assertEqual(location.state, 'permission')
             with self.assertRaisesRegex(TrustsConfigurationError, 'permission denied'):
-                write_policy_lock(b'lock: 1\n', override=str(target))
+                write_lockfile(b'lock: 1\n', override=str(target))
         finally:
             os.chmod(parent, stat.S_IRWXU)
             self.assertFalse(target.exists())
@@ -1318,28 +1318,28 @@ class PolicyLockPermissionTest(SimpleTestCase):
         target = parent / 'policy.lock.yaml'
         try:
             with self.assertRaises(TypeError):
-                write_policy_lock('not-bytes', override=str(target))
+                write_lockfile('not-bytes', override=str(target))
             for bad in (True, 5, 'relative.lock', Path('relative.lock')):
                 with self.subTest(bad=bad):
                     with self.assertRaises(TrustsConfigurationError):
                         resolve_lockfile_path(override=bad)
             missing = parent / 'absent' / 'policy.lock.yaml'
             with self.assertRaisesRegex(TrustsConfigurationError, 'missing'):
-                write_policy_lock(b'lock: 1\n', override=str(missing))
+                write_lockfile(b'lock: 1\n', override=str(missing))
             blocker = parent / 'not-a-dir'
             blocker.write_text('file')
             nested = blocker / 'policy.lock.yaml'
             with self.assertRaisesRegex(TrustsConfigurationError, 'not a directory'):
-                write_policy_lock(b'lock: 1\n', override=str(nested))
-            written = write_policy_lock(b'lock: 1\n', override=str(target))
+                write_lockfile(b'lock: 1\n', override=str(nested))
+            written = write_lockfile(b'lock: 1\n', override=str(target))
             self.assertEqual(written, target)
             self.assertEqual(target.read_bytes(), b'lock: 1\n')
-            again = write_policy_lock(b'lock: 2\n', override=str(target))
+            again = write_lockfile(b'lock: 2\n', override=str(target))
             self.assertEqual(again.read_bytes(), b'lock: 2\n')
             target.unlink()
             target.mkdir()
             with self.assertRaisesRegex(TrustsConfigurationError, 'directory'):
-                write_policy_lock(b'lock: 3\n', override=str(target))
+                write_lockfile(b'lock: 3\n', override=str(target))
         finally:
             if target.is_dir():
                 target.rmdir()
@@ -1351,43 +1351,43 @@ class PolicyLockPermissionTest(SimpleTestCase):
             parent.rmdir()
 
     def test_relative_base_dir_requires_an_explicit_lock_path(self):
-        from trusts.inspect.snapshot import resolve_policy_database
+        from trusts.inspect.snapshot import resolve_lockfile_database
 
-        with override_settings(BASE_DIR='relative', TRUSTS_POLICY_LOCKFILE=None):
+        with override_settings(BASE_DIR='relative', TRUSTS_LOCKFILE=None):
             with self.assertRaisesRegex(TrustsConfigurationError, 'BASE_DIR'):
                 resolve_lockfile_path()
-        with override_settings(TRUSTS_POLICY_DATABASE='missing-alias'):
+        with override_settings(TRUSTS_LOCKFILE_DATABASE='missing-alias'):
             with self.assertRaisesRegex(TrustsConfigurationError, 'DATABASES'):
-                resolve_policy_database()
-        with override_settings(TRUSTS_POLICY_DATABASE=True):
+                resolve_lockfile_database()
+        with override_settings(TRUSTS_LOCKFILE_DATABASE=True):
             with self.assertRaisesRegex(TrustsConfigurationError, 'DATABASES'):
-                resolve_policy_database()
-        self.assertEqual(resolve_policy_database('default'), 'default')
+                resolve_lockfile_database()
+        self.assertEqual(resolve_lockfile_database('default'), 'default')
 
     def test_conventional_absence_is_not_a_lock_failure(self):
         parent = Path(tempfile.mkdtemp(prefix='trusts-lock-'))
         try:
-            with override_settings(BASE_DIR=parent, TRUSTS_POLICY_LOCKFILE=None):
-                self.assertEqual(check_policy_sql_lockfile(None), [])
+            with override_settings(BASE_DIR=parent, TRUSTS_LOCKFILE=None):
+                self.assertEqual(check_lockfile(None), [])
             missing = parent / 'missing-base'
-            with override_settings(BASE_DIR=missing, TRUSTS_POLICY_LOCKFILE=None):
-                self.assertEqual(check_policy_sql_lockfile(None), [])
+            with override_settings(BASE_DIR=missing, TRUSTS_LOCKFILE=None):
+                self.assertEqual(check_lockfile(None), [])
             blocker = parent / 'not-dir'
             blocker.write_text('x')
-            with override_settings(BASE_DIR=blocker, TRUSTS_POLICY_LOCKFILE=None):
-                self.assertEqual(check_policy_sql_lockfile(None), [])
+            with override_settings(BASE_DIR=blocker, TRUSTS_LOCKFILE=None):
+                self.assertEqual(check_lockfile(None), [])
             explicit = parent / 'explicit.lock.yaml'
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit)):
-                missing_file = check_policy_sql_lockfile(None)
+            with override_settings(TRUSTS_LOCKFILE=str(explicit)):
+                missing_file = check_lockfile(None)
             self.assertTrue(any('missing' in message.msg for message in missing_file))
             explicit.write_bytes(b'not-the-policy\n')
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit)):
-                drifted = check_policy_sql_lockfile(None)
+            with override_settings(TRUSTS_LOCKFILE=str(explicit)):
+                drifted = check_lockfile(None)
             self.assertTrue(any('differ' in message.msg for message in drifted))
             explicit.unlink()
             explicit.mkdir()
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit)):
-                directory = check_policy_sql_lockfile(None)
+            with override_settings(TRUSTS_LOCKFILE=str(explicit)):
+                directory = check_lockfile(None)
             self.assertTrue(any('directory' in message.msg for message in directory))
         finally:
             explicit = parent / 'explicit.lock.yaml'
@@ -1785,14 +1785,14 @@ class NamedFilterAgreementTest(TransactionTestCase):
         self.assertFalse(catalog.has_perm(None, self.code, note))
         self.assertFalse(catalog.has_perm(self.alice, self.code, unsaved_note))
         self.assertIs(
-            catalog.filter_authorized('rows', self.alice, self.change),
+            catalog.filter_permitted('rows', self.alice, self.change),
             'rows',
         )
-        self.assertEqual(list(catalog.filter_authorized(
+        self.assertEqual(list(catalog.filter_permitted(
             [note], self.alice, self.change,
         )), [])
         self.assertIs(
-            catalog.filter_authorized(note, self.alice, self.change),
+            catalog.filter_permitted(note, self.alice, self.change),
             note,
         )
         self.assertEqual(list(catalog.filter_by_permitted_content(

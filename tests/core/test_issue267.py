@@ -22,7 +22,7 @@ from django.http import HttpRequest
 from django.test import TransactionTestCase, override_settings
 from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 from trusts.models import AuthorizedManager, PermittedUsersManagerMixin, PermittedUsersMixin
 from tests.support import render_configured_policy, built_catalog, compiler
 
@@ -201,8 +201,8 @@ class ContentTypeMismatchMatrixTest(TransactionTestCase):
             self.assertEqual(list(self.Repository.objects.authorized(self.owner, self.read)), [self.specs])
             self.assertEqual(list(self.Organization.objects.authorized(self.owner, self.read)), [])
             self.assertEqual(list(self.Repository.objects.authorized(self.owner, self.manage)), [])
-            self.assertEqual(list(built_catalog(self.handle).filter_authorized(self.Team.objects.all(), self.owner, self.manage)), [])
-            self.assertEqual(list(built_catalog(self.handle).filter_authorized(self.Widget.objects.all(), self.owner, self.read)), [])
+            self.assertEqual(list(built_catalog(self.handle).filter_permitted(self.Team.objects.all(), self.owner, self.manage)), [])
+            self.assertEqual(list(built_catalog(self.handle).filter_permitted(self.Widget.objects.all(), self.owner, self.read)), [])
             for obj, permission, expected in ((self.acme, self.manage, ['owner-267']), (self.specs, self.read, ['owner-267']), (self.acme, self.read, []), (self.specs, self.manage, [])):
                 with self.subTest(obj=obj.name, perm=permission.codename):
                     self.assertEqual(list(obj.get_permitted_users(permission).values_list('username', flat=True)), expected)
@@ -214,7 +214,7 @@ class ContentTypeMismatchMatrixTest(TransactionTestCase):
 
     def test_custom_codename_string_checks_match_instance_projections(self):
         self.assertEqual(self.publish.codename, 'can_publish')
-        allowed = authorization_required(self.Repository, self.publish_code)(lambda request, pk: 'ok')
+        allowed = permission_required(self.Repository, self.publish_code)(lambda request, pk: 'ok')
         with _installed(self.handle):
             self.assertTrue(self.owner.has_perm(self.publish_code, self.specs))
             self.assertTrue(built_catalog(self.handle).has_perm(self.owner, self.publish_code, self.specs))
@@ -248,14 +248,14 @@ class ContentTypeMismatchMatrixTest(TransactionTestCase):
             self.assertEqual(list(self.OrganizationProxy.objects.authorized(self.owner, self.operate)), [proxy])
             self.assertEqual(list(self.Organization.objects.authorized(self.owner, self.operate)), [])
 
-    def test_authorization_required_denies_the_crossed_pair(self):
-        allowed = authorization_required(self.Organization, self.manage_code)(lambda request, pk: 'ok')
-        denied = authorization_required(self.Organization, self.read_code)(lambda request, pk: 'ok')
-        repo_allowed = authorization_required(self.Repository, self.read_code)(lambda request, pk: 'ok')
-        repo_denied = authorization_required(self.Repository, self.manage_code)(lambda request, pk: 'ok')
-        publish_allowed = authorization_required(self.Repository, self.publish_code)(lambda request, pk: 'ok')
-        publish_denied = authorization_required(self.Organization, self.publish_code)(lambda request, pk: 'ok')
-        missing = authorization_required(self.Widget, 'trusts_tests.view_widget')(lambda request, pk: 'ok')
+    def test_permission_required_denies_the_crossed_pair(self):
+        allowed = permission_required(self.Organization, self.manage_code)(lambda request, pk: 'ok')
+        denied = permission_required(self.Organization, self.read_code)(lambda request, pk: 'ok')
+        repo_allowed = permission_required(self.Repository, self.read_code)(lambda request, pk: 'ok')
+        repo_denied = permission_required(self.Repository, self.manage_code)(lambda request, pk: 'ok')
+        publish_allowed = permission_required(self.Repository, self.publish_code)(lambda request, pk: 'ok')
+        publish_denied = permission_required(self.Organization, self.publish_code)(lambda request, pk: 'ok')
+        missing = permission_required(self.Widget, 'trusts_tests.view_widget')(lambda request, pk: 'ok')
         with _installed(self.handle):
             self.assertEqual(allowed(_request(self.owner), pk=self.acme.pk), 'ok')
             with self.assertRaises(PermissionDenied):
@@ -279,7 +279,7 @@ class ContentTypeMismatchMatrixTest(TransactionTestCase):
             self.assertNotIn(self.read_code, root.get_all_permissions(self.acme))
             self.assertEqual(list(self.Organization.objects.authorized(root, self.read)), [])
 
-    def test_policy_sql_requires_the_protected_models_content_type(self):
+    def test_lockfile_requires_the_protected_models_content_type(self):
         document = yaml.safe_load(render_configured_policy(self.handle))
         by_model = {row['model']: row for row in document['backends'][0]['contents']}
         org = by_model['trusts_tests.Organization']

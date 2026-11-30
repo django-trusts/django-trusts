@@ -23,7 +23,7 @@ from trusts.errors import TrustsConfigurationError
 from trusts.inspect.snapshot import (
     _build_document,
     _installed_document,
-    resolve_policy_database,
+    resolve_lockfile_database,
 )
 
 T = TypeVar('T', bound=Model)
@@ -223,8 +223,8 @@ class TrustModelBackendMixin(object):
             accepts_permission=self.singular_permission_accepted,
         )
 
-    def authorized_grant_q(self, subject, user, permission, *, skipped=()):
-        """Grant for an authorized-row filter."""
+    def complete_grant_q(self, subject, user, permission, *, skipped=()):
+        """Complete grant for this backend's row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
@@ -270,7 +270,7 @@ class TrustModelBackendMixin(object):
                 conditions=conditions,
                 binding=codename_binding(
                     queryset.model, *permission.split('.', 1)),
-                api='authorization_required'),
+                api='permission_required'),
             skip_flags=skip_flags, user_model=get_user_model())
 
     def filter_by_permitted_content(self, queryset, user, permission, *,
@@ -289,14 +289,14 @@ class TrustModelBackendMixin(object):
             conditions=conditions, **skip_flags,
         )
 
-    def policy_document(self, *, alias=None):
-        """This backend's part of the policy document.
+    def build_lockfile(self, *, alias=None):
+        """This backend's part of the lockfile.
 
         Same shape as the project document: ``schema_version``,
         ``database``, ``settings``, and ``backends`` holding this catalog only.
-        ``alias`` overrides ``TRUSTS_POLICY_DATABASE`` for this call.
+        ``alias`` overrides ``TRUSTS_LOCKFILE_DATABASE`` for this call.
         """
-        resolved = resolve_policy_database(alias)
+        resolved = resolve_lockfile_database(alias)
         catalog = self._catalog()
         catalogs = () if catalog is None else (catalog,)
         return _build_document(catalogs, resolved)
@@ -311,13 +311,13 @@ def codename_binding(model, app_label, codename):
     return codename_lookup(model, app_label, codename)
 
 
-def policy_document(backend=None, *, alias=None):
-    """Policy document for one backend, or the whole project.
+def build_lockfile(backend=None, *, alias=None):
+    """Lockfile for one backend, or the whole project.
 
     ``backend=None`` is every configured Trusts backend, the document
-    ``trusts_policy_sql`` renders. A dotted path is loaded the way
+    ``trusts_lockfile`` renders. A dotted path is loaded the way
     ``User.objects.with_perm(..., backend=)`` loads one backend, and
-    the result is that backend's ``policy_document()``.
+    the result is that backend's ``build_lockfile()``.
     """
     if backend is None:
         return _installed_document(alias=alias)
@@ -328,7 +328,7 @@ def policy_document(backend=None, *, alias=None):
     if not isinstance(loaded, TrustModelBackendMixin):
         raise TrustsConfigurationError(
             'backend %r is not a Trusts backend.' % backend)
-    return loaded.policy_document(alias=alias)
+    return loaded.build_lockfile(alias=alias)
 
 
 def permission_backends(backend=None):

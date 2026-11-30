@@ -14,7 +14,7 @@ from tests.core.test_register_time import _grant, _probe, _recorder
 from tests.myapp.models import DocumentDelegation, DocumentGrant
 from tests.support import compiler, render_configured_policy
 from trusts.errors import TrustsConfigurationError
-from trusts.inspect.snapshot import render_policy_sql_bytes
+from trusts.inspect.snapshot import render_lockfile
 from trusts.plan.rewrites import trusts_bind_once
 
 
@@ -45,8 +45,8 @@ settings.configure(
 import django
 django.setup()
 import yaml
-from trusts.inspect.snapshot import render_policy_sql_bytes
-document = yaml.safe_load(render_policy_sql_bytes())
+from trusts.inspect.snapshot import render_lockfile
+document = yaml.safe_load(render_lockfile())
 recorded = document['settings']
 assert recorded['AUTH_USER_MODEL'] == 'custom_user.User', recorded
 assert recorded['TRUSTS_SQL_BIND_ONCE'] is True, recorded
@@ -107,8 +107,8 @@ class PolicySettingsBlockTest(SimpleTestCase):
         self.assertNotIn('USE_TZ', recorded)
         self.assertNotIn('BASE_DIR', recorded)
         self.assertNotIn('DATABASES', recorded)
-        self.assertNotIn('TRUSTS_POLICY_DATABASE', recorded)
-        self.assertNotIn('TRUSTS_POLICY_LOCKFILE', recorded)
+        self.assertNotIn('TRUSTS_LOCKFILE_DATABASE', recorded)
+        self.assertNotIn('TRUSTS_LOCKFILE', recorded)
         self.assertNotIn('TRUSTS_ALLOW_LEGACY_PERMISSION_CALLBACKS', recorded)
 
     def test_explicit_defaults_match_omitted_settings(self):
@@ -142,7 +142,7 @@ class PolicySettingsBlockTest(SimpleTestCase):
             'tests.kernel_host.backends.HostTrustModelBackend',
         )
         with override_settings(AUTHENTICATION_BACKENDS=paths):
-            document = yaml.safe_load(render_policy_sql_bytes())
+            document = yaml.safe_load(render_lockfile())
         self.assertEqual(
             document['settings']['AUTHENTICATION_BACKENDS'],
             list(paths),
@@ -157,9 +157,9 @@ class PolicySettingsBlockTest(SimpleTestCase):
     def test_backend_list_and_tuple_record_the_same_sequence(self):
         default = list(global_settings.AUTHENTICATION_BACKENDS)
         with override_settings(AUTHENTICATION_BACKENDS=tuple(default)):
-            as_tuple = yaml.safe_load(render_policy_sql_bytes())['settings']
+            as_tuple = yaml.safe_load(render_lockfile())['settings']
         with override_settings(AUTHENTICATION_BACKENDS=list(default)):
-            as_list = yaml.safe_load(render_policy_sql_bytes())['settings']
+            as_list = yaml.safe_load(render_lockfile())['settings']
         self.assertEqual(as_tuple['AUTHENTICATION_BACKENDS'], default)
         self.assertEqual(as_list['AUTHENTICATION_BACKENDS'], default)
 
@@ -167,8 +167,8 @@ class PolicySettingsBlockTest(SimpleTestCase):
         with override_settings(
             USE_TZ=False,
             BASE_DIR='/tmp/trusts-policy-root',
-            TRUSTS_POLICY_LOCKFILE='/tmp/trusts-policy.lock.yaml',
-            TRUSTS_POLICY_DATABASE='default',
+            TRUSTS_LOCKFILE='/tmp/trusts.lock.yaml',
+            TRUSTS_LOCKFILE_DATABASE='default',
             TRUSTS_ALLOW_LEGACY_PERMISSION_CALLBACKS=True,
         ):
             recorded = _settings_block(_document_handle())

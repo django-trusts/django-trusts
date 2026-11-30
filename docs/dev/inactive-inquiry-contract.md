@@ -40,7 +40,7 @@ split and sized before implementation.
 | Delegate and sponsor eligibility | `_delegated_content_exists`, `_delegated_user_exists`, `_principal_eligibility_q` | Skip only built-in `is_active` checks when the flag is true; ordinary sponsor ceiling stays intact; actor's ordinary branch remains OR |
 | Named conditions | `trusts/conditions`, `_permitted`, backend/reverse overlays | An explicit `is_active` condition is not bypassed; queryable names retain their current AND/OR ownership |
 | Enforcement guards | `trusts/decorators.py` | No audit keyword; retain current guard, validation, and superuser behavior |
-| Policy export/check | `trusts/policy_lock.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
+| Policy export/check | `trusts/inspect/snapshot.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
 | Django user methods | `PermissionsMixin` and async counterparts | No keyword forwarding; no monkey patch or required user-model substitution. Core currently has no Trusts-owned async inquiry APIs to extend |
 | Other backends/compilers and Zero | Consumer overrides and reverse hooks | Preserve external backend contracts; verify the exact Zero companion revision |
 
@@ -59,7 +59,7 @@ ticket propagates a flag value.
    Inventory schema-neutral user models lacking an `is_active` field
    or exposing Python-only eligibility properties; surface any change in
    compatibility or inability to express equivalent reverse SQL.
-3. Decide how policy SQL exposes both flag values without misdescribing the default
+3. Decide how lockfile exposes both flag values without misdescribing the default
    or silently changing reviewed lockfile bytes. Do not assume an optional-flag SQL
    format or schema bump in this docs-only PR.
 4. `_ensure_perm_cache` creates `_trust_perm_cache`, but no current inquiry
@@ -72,7 +72,7 @@ ticket propagates a flag value.
    implementation. The docs-first entry records current
    ordinary inactive positives versus new denial, optional-flag replacements,
    companion effects, and searches for `.authorized(`, registry inquiries,
-   `filter_by_permitted_content(`, reverse adapters, enumeration, and policy SQL.
+   `filter_by_permitted_content(`, reverse adapters, enumeration, and lockfile.
 
 Grok's agreement should name any unexpressible or unsupported surface before
 S2. Existing superuser/codecs/backend-OR differences must be retained as

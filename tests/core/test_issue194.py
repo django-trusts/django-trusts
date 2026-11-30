@@ -23,7 +23,7 @@ from tests.support import scoped_permitted_content as filter_by_permitted_conten
 from trusts.plan.relations import PlanQueryCompiler
 from trusts.compile.compilers import Compiler
 from trusts.plan.contents import granted
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 HOST = HOST_BACKEND
 DOCUMENT = DOCUMENT_BACKEND
 MIXIN = 'tests.backends.MixinOnlyBackend'
@@ -89,12 +89,12 @@ class ProtectedFactorySurfaceTest(SimpleTestCase):
     def test_ready_stores_the_built_registry_on_the_catalog(self):
         from django.contrib.auth.models import AnonymousUser
         from tests.kernel_host.backends import HostTrustModelBackend
-        from trusts.backends import policy_document
+        from trusts.backends import build_lockfile
 
         self.assertFalse(HostTrustModelBackend().has_perm(
             AnonymousUser(), 'auth.view_user', None,
         ))
-        document = policy_document()
+        document = build_lockfile()
         self.assertEqual(document['schema_version'], 1)
         self.assertTrue(document['backends'])
 
@@ -161,7 +161,7 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
             self.assertEqual(authorized, {self.rel_doc.pk})
             self.assertNotIn(self.fold_doc.pk, authorized)
 
-            @authorization_required(Document, PERM)
+            @permission_required(Document, PERM)
             def _guard(request, pk):
                 return 'ok'
             self.assertEqual(_guard(_request(self.alice), pk=self.rel_doc.pk), 'ok')

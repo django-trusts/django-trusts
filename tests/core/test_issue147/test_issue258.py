@@ -17,20 +17,20 @@ from django.db import models
 from django.test import SimpleTestCase, override_settings
 
 from tests.core.test_issue147.test_sql_export import (
-    CHECK_ID_POLICY_LOCK,
+    CHECK_ID_LOCKFILE,
     ConstantDocument,
     _handle,
 )
 from trusts.errors import TrustsConfigurationError
 from trusts.inspect.snapshot import (
-    render_policy_sql_bytes,
+    render_lockfile,
     resolve_lockfile_path,
-    write_policy_lock,
+    write_lockfile,
 )
 from trusts.inspect.yaml import (
-    PolicyYamlError,
+    LockfileYamlError,
     canonical_float_scalar,
-    dump_policy_yaml,
+    dump_lockfile_yaml,
 )
 from tests.support import (
     render_configured_policy,
@@ -41,7 +41,7 @@ from tests.support import (
 def _e009():
     return [
         item for item in django_checks.run_checks()
-        if item.id == CHECK_ID_POLICY_LOCK
+        if item.id == CHECK_ID_LOCKFILE
     ]
 
 
@@ -116,16 +116,16 @@ class _RejectingField(models.Field):
         raise ValueError('unprepared %s' % type(value).__name__)
 
 
-class PolicyYamlRejectionTest(SimpleTestCase):
+class LockfileYamlRejectionTest(SimpleTestCase):
     def test_float_helpers_reject_noncanonical_values_and_round_trip(self):
         for value in (True, False, 1, '1.0', None):
             with self.subTest(value=value):
-                with self.assertRaises(PolicyYamlError) as ctx:
+                with self.assertRaises(LockfileYamlError) as ctx:
                     canonical_float_scalar(value)
                 self.assertIn(type(value).__name__, str(ctx.exception))
         for value in (float('nan'), float('inf'), float('-inf')):
             with self.subTest(value=value):
-                with self.assertRaises(PolicyYamlError) as ctx:
+                with self.assertRaises(LockfileYamlError) as ctx:
                     canonical_float_scalar(value)
                 self.assertIn('Non-finite', str(ctx.exception))
         self.assertEqual(canonical_float_scalar(0.0), '0.0')
@@ -135,8 +135,8 @@ class PolicyYamlRejectionTest(SimpleTestCase):
         self.assertEqual(canonical_float_scalar(1e-7), '1.0e-07')
 
         document = {'n': 1.5, 'z': -0.0, 'big': 1e16, 'small': 1e-7}
-        first = dump_policy_yaml(document)
-        second = dump_policy_yaml(document)
+        first = dump_lockfile_yaml(document)
+        second = dump_lockfile_yaml(document)
         self.assertEqual(first, second)
         self.assertIn(b'n: 1.5\n', first)
         self.assertIn(b'z: -0.0\n', first)
@@ -166,13 +166,13 @@ class PolicyYamlRejectionTest(SimpleTestCase):
         )
         for document, needle in rejected:
             with self.subTest(document=document):
-                with self.assertRaises(PolicyYamlError) as ctx:
-                    dump_policy_yaml(document)
+                with self.assertRaises(LockfileYamlError) as ctx:
+                    dump_lockfile_yaml(document)
                 self.assertIn(needle, str(ctx.exception))
 
         nested = {'params': [1, [2, {'bind': 'user.id'}], {'const': -0.0}]}
-        first = dump_policy_yaml(nested)
-        self.assertEqual(dump_policy_yaml(nested), first)
+        first = dump_lockfile_yaml(nested)
+        self.assertEqual(dump_lockfile_yaml(nested), first)
         self.assertTrue(first.startswith(b'params: ['))
         self.assertTrue(first.endswith(b']\n'))
         self.assertNotIn(b'\n', first[:-1])
@@ -182,13 +182,13 @@ class PolicyYamlRejectionTest(SimpleTestCase):
         })
 
 
-class PolicyLockConfigurationTest(SimpleTestCase):
+class LockfileConfigurationTest(SimpleTestCase):
     def test_render_rejects_bad_alias_engine_path_and_registry(self):
         for alias in (True, '', 1, 'missing-alias'):
             with self.subTest(alias=alias):
                 with self.assertRaises(TrustsConfigurationError) as ctx:
-                    render_policy_sql_bytes(alias=alias)
-                self.assertIn('TRUSTS_POLICY_DATABASE', str(ctx.exception))
+                    render_lockfile(alias=alias)
+                self.assertIn('TRUSTS_LOCKFILE_DATABASE', str(ctx.exception))
 
         from django.conf import settings
 
@@ -217,19 +217,19 @@ class PolicyLockConfigurationTest(SimpleTestCase):
         self.assertIn('missing a configured path', str(ctx.exception))
 
         with override_settings(AUTHENTICATION_BACKENDS=()):
-            empty = yaml.safe_load(render_policy_sql_bytes())
+            empty = yaml.safe_load(render_lockfile())
         self.assertEqual(empty['backends'], [])
 
     def test_lock_path_resolution_and_write_failures(self):
         with self.assertRaises(TypeError) as ctx:
-            write_policy_lock('not-bytes')
+            write_lockfile('not-bytes')
         self.assertIn('bytes', str(ctx.exception))
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / 'trusts-policy.lock.yaml'
-            payload = dump_policy_yaml({'schema_version': 1})
-            written = write_policy_lock(payload, override=target)
+            target = root / 'trusts.lock.yaml'
+            payload = dump_lockfile_yaml({'schema_version': 1})
+            written = write_lockfile(payload, override=target)
             self.assertEqual(written, target)
             self.assertEqual(target.read_bytes(), payload)
             location = resolve_lockfile_path(override=target)
@@ -239,32 +239,32 @@ class PolicyLockConfigurationTest(SimpleTestCase):
             self.assertIn('present', repr(location))
             self.assertIn(str(target), repr(location))
 
-            again = write_policy_lock(payload, override=str(target))
+            again = write_lockfile(payload, override=str(target))
             self.assertEqual(again.read_bytes(), payload)
 
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                write_policy_lock(payload, override=root)
+                write_lockfile(payload, override=root)
             self.assertIn('directory', str(ctx.exception))
             self.assertTrue(root.is_dir())
 
-            missing_parent = root / 'missing' / 'trusts-policy.lock.yaml'
+            missing_parent = root / 'missing' / 'trusts.lock.yaml'
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                write_policy_lock(payload, override=missing_parent)
+                write_lockfile(payload, override=missing_parent)
             self.assertIn('parent directory is missing', str(ctx.exception))
             self.assertFalse(missing_parent.parent.exists())
 
             not_dir = root / 'file-parent'
             not_dir.write_text('x', encoding='utf-8')
-            nested = not_dir / 'trusts-policy.lock.yaml'
+            nested = not_dir / 'trusts.lock.yaml'
             location = resolve_lockfile_path(override=nested)
             self.assertEqual(location.state, 'not_a_directory')
             self.assertIn('not_a_directory', repr(location))
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                write_policy_lock(payload, override=nested)
+                write_lockfile(payload, override=nested)
             self.assertIn('not a directory', str(ctx.exception))
             self.assertFalse(nested.exists())
 
-            relative = 'trusts-policy.lock.yaml'
+            relative = 'trusts.lock.yaml'
             with self.assertRaises(TrustsConfigurationError) as ctx:
                 resolve_lockfile_path(override=relative)
             self.assertIn('absolute', str(ctx.exception))
@@ -273,14 +273,14 @@ class PolicyLockConfigurationTest(SimpleTestCase):
             self.assertIn('bool', str(ctx.exception))
 
     def test_permission_and_base_dir_failures_stay_closed(self):
-        payload = dump_policy_yaml({'schema_version': 1})
+        payload = dump_lockfile_yaml({'schema_version': 1})
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            secret = root / 'trusts-policy.lock.yaml'
+            secret = root / 'trusts.lock.yaml'
             secret.write_bytes(payload)
             os.chmod(secret, 0)
             try:
-                with override_settings(TRUSTS_POLICY_LOCKFILE=str(secret)):
+                with override_settings(TRUSTS_LOCKFILE=str(secret)):
                     errors = _e009()
             finally:
                 os.chmod(secret, 0o644)
@@ -290,7 +290,7 @@ class PolicyLockConfigurationTest(SimpleTestCase):
             os.chmod(root, 0)
             try:
                 with self.assertRaises(TrustsConfigurationError) as ctx:
-                    write_policy_lock(payload, override=root / 'other.yaml')
+                    write_lockfile(payload, override=root / 'other.yaml')
             finally:
                 os.chmod(root, 0o755)
             self.assertIn('permission denied', str(ctx.exception))
@@ -300,7 +300,7 @@ class PolicyLockConfigurationTest(SimpleTestCase):
             with self.subTest(base=base):
                 with override_settings(
                     BASE_DIR=base,
-                    TRUSTS_POLICY_LOCKFILE=None,
+                    TRUSTS_LOCKFILE=None,
                 ):
                     self.assertEqual(_e009(), [])
                     with self.assertRaises(TrustsConfigurationError) as ctx:
@@ -312,26 +312,26 @@ class PolicyLockConfigurationTest(SimpleTestCase):
             missing = Path(tmp) / 'absent-base'
             with override_settings(
                 BASE_DIR=str(missing),
-                TRUSTS_POLICY_LOCKFILE=None,
+                TRUSTS_LOCKFILE=None,
             ):
                 self.assertEqual(_e009(), [])
                 with self.assertRaises(TrustsConfigurationError) as ctx:
-                    write_policy_lock(payload)
+                    write_lockfile(payload)
             self.assertIn('parent directory is missing', str(ctx.exception))
 
             parent_file = Path(tmp) / 'not-dir'
             parent_file.write_text('x', encoding='utf-8')
             with override_settings(
                 BASE_DIR=str(parent_file),
-                TRUSTS_POLICY_LOCKFILE=None,
+                TRUSTS_LOCKFILE=None,
             ):
                 self.assertEqual(_e009(), [])
                 with self.assertRaises(TrustsConfigurationError) as ctx:
-                    write_policy_lock(payload)
+                    write_lockfile(payload)
             self.assertIn('not a directory', str(ctx.exception))
 
 
-class PolicyLockSentinelTest(SimpleTestCase):
+class LockfileSentinelTest(SimpleTestCase):
     def test_content_primary_key_sentinels_are_call_inputs(self):
         cases = (
             ('BoolDoc', models.BooleanField()),
@@ -404,7 +404,7 @@ class PolicyLockSentinelTest(SimpleTestCase):
         self.assertEqual(grant._meta.get_field('document').related_model, content)
 
 
-class PolicyLockFilterShapeTest(SimpleTestCase):
+class LockfileFilterShapeTest(SimpleTestCase):
     def test_named_filter_and_or_and_binds_are_recorded(self):
         handle = _handle('documents.backends.FilterShapeBackend')
 
@@ -527,11 +527,11 @@ class PolicyLockFilterShapeTest(SimpleTestCase):
         self.assertIn('content_code', users['sql'])
 
     def test_directory_lock_path_and_non_text_path_fail_closed(self):
-        payload = dump_policy_yaml({'schema_version': 1})
+        payload = dump_lockfile_yaml({'schema_version': 1})
         with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp) / 'trusts-policy.lock.yaml'
+            directory = Path(tmp) / 'trusts.lock.yaml'
             directory.mkdir()
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(directory)):
+            with override_settings(TRUSTS_LOCKFILE=str(directory)):
                 errors = _e009()
             self.assertEqual(len(errors), 1)
             self.assertIn('directory', errors[0].msg)
@@ -539,13 +539,13 @@ class PolicyLockFilterShapeTest(SimpleTestCase):
 
         class _BytesPath(os.PathLike):
             def __fspath__(self):
-                return b'/tmp/trusts-policy.lock.yaml'
+                return b'/tmp/trusts.lock.yaml'
 
         with self.assertRaises(TrustsConfigurationError) as ctx:
             resolve_lockfile_path(override=_BytesPath())
         self.assertIn('bytes', str(ctx.exception))
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            write_policy_lock(payload, override=_BytesPath())
+            write_lockfile(payload, override=_BytesPath())
         self.assertIn('bytes', str(ctx.exception))
 
 

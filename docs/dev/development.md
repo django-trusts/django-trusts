@@ -81,17 +81,34 @@ unchanged, including one that names a custom permission model. A
 ## Along inquiry surfaces (#282)
 
 Bounded `along=` registrations now participate in reverse permitted-user
-inquiry and its authorization-policy SQL instead of raising before SQL. For a
+inquiry and its lockfile instead of raising before SQL. For a
 fixed content and permission, the user queryset must contain exactly the
 users whose object check succeeds, including the terminal
 condition and is_active condition.
 
-The policy output in this snapshot records the public walk path, resolved shape,
+The lockfile output in this snapshot records the public walk path, resolved shape,
 and bound on each recursive trust row, includes the path in its identifier,
 and renders the bound as a registration constant. This expands a previously
 fail-closed development surface. It requires no consumer migration entry, but
 applications using development lockfiles must deliberately regenerate and
 review them.
+
+## Inquiry surfaces
+
+Check a permission change against each surface that exists today. This list
+is acceptance evidence for review. It is not another public API.
+
+- `user.has_perm(permission, obj)` and the backend `has_perm`
+- `user.get_all_permissions(obj)` and `user.get_group_permissions(obj)`
+- `queryset.permitted(permission, user, conditions=(), backend=None, **skip_flags)`
+- `queryset.authorized(user, permission, extra_q=None, backend=None, **skip_flags)` (still separate; not folded into `.permitted()`)
+- catalog `filter_permitted(queryset, user, permission, **skip_flags)`
+- `filter_by_permitted_content(queryset, user, permission, *, content, ...)`
+- `content.get_permitted_users(perm)` and `User.objects.permitted(content, perm)`
+- `permission_required(model, permission, conditions=(), backend=None, **skip_flags)`
+- catalog `has_permission` and `permissions_for` (the old `common_permissions` name is the private compiler)
+- `all_match` and `instance_match` (`trusts.plan.aggregates`)
+- Trusts lockfile: `build_lockfile()`, `manage.py trusts_lockfile`, and `trusts.E009`
 
 ## Change sizing and surface discovery
 
@@ -275,11 +292,11 @@ leaves that pin in place. A later companion change can skip a check that
 the installed Core commit equals the pin when `TRUSTS_FOLLOW_CORE` is
 set. That change belongs in the companion.
 
-For GH Permissions the job also writes the SQLite policy lockfile. The
+For GH Permissions the job also writes the SQLite lockfile. The
 companion's test settings use SQLite, and the command is
-`manage.py trusts_policy_sql --lock`. If that command fails, the job
+`manage.py trusts_lockfile --lock`. If that command fails, the job
 fails. The file is uploaded as the artifact
-`gh-permissions-sqlite-policy-lock` and kept for 7 days.
+`gh-permissions-sqlite-lockfile` and kept for 7 days.
 
 ## Legacy baseline
 

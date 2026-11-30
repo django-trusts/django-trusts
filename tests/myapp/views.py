@@ -1,7 +1,7 @@
 from tests.myapp.models import Document
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 
 
-@authorization_required(Document, 'myapp.change_document')
+@permission_required(Document, 'myapp.change_document')
 def edit_document(request, pk):
     return 'ok'

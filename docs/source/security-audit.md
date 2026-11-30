@@ -268,7 +268,7 @@ The supported projections consume the same normalized registration:
 | Permission enumeration | `user.get_all_permissions(object)` | Permissions produced from the same registrations |
 | Permitted objects | `Model.objects.permitted(permission, user, conditions=())` | Registered user conditions and overrides and relationship-family SQL before pagination |
 | Permitted users | `content.get_permitted_users(perm)`; optional `User.objects.permitted(content, perm)` | Each Trusts backend answers from its own registrations, including its user conditions and overrides; `backend=` selects one backend. |
-| View guard | `authorization_required(Model, code, conditions)` | Fixed `pk` URL binding and relationship-family Trusts-only authorization |
+| View guard | `permission_required(Model, code, conditions)` | Fixed `pk` URL binding and relationship-family Trusts-only authorization |
 
 `.permitted(permission, user)` is the public content-list inquiry.
 `.authorized(user, permission, extra_q=None)` is the lower-level instance
@@ -290,8 +290,8 @@ registration, replacement, removal, and per-inquiry skip options.
 
 Django's `PermissionsMixin.has_perm()` allows an active superuser before
 consulting authentication backends. Trusts does not change that shortcut.
-Trusts inquiries and policy SQL have no implicit superuser grant, including
-`authorization_required`. Django's stock `has_perm()` and permission-enumeration
+Trusts inquiries and lockfile have no implicit superuser grant, including
+`permission_required`. Django's stock `has_perm()` and permission-enumeration
 methods do not forward Trusts-specific skip keywords; use a Trusts inquiry API
 when a skip is needed.
 
@@ -342,7 +342,7 @@ through the protected model's primary-key field, and keeps it as a parameter.
 Request data cannot select query structure.
 
 ```python
-@authorization_required(Document, "documents.change_document")
+@permission_required(Document, "documents.change_document")
 def edit_document(request, pk):
     ...
 ```
@@ -438,7 +438,7 @@ terminal condition and user checks; the condition must not move onto
 intermediate walk nodes. Compare returned users with forward object
 checks for the same content and permission. If the walk cannot be rendered
 exactly, inquiry raises before SQL rather than returning a broader user set.
-The policy output does the same for that statement, so output that would omit
+The lockfile output does the same for that statement, so output that would omit
 or simplify the query for users from content is not emitted. Audit the declared
 walk, bound, generated recursive SQL, and returned-user parity together.
 
@@ -493,17 +493,17 @@ as `app_label` and `model` constants. There is no second query to load a
 A mismatch is ordinary authorization input, not a configuration error.
 `has_perm` for a permission string is `False`. `get_all_permissions` omits
 the codename. `.permitted()` and `get_permitted_users` /
-`User.objects.permitted` are empty for that pair. `authorization_required`
-denies an ordinary user. The generated policy SQL carries the same
+`User.objects.permitted` are empty for that pair. `permission_required`
+denies an ordinary user. The generated lockfile carries the same
 condition. Any other permission terminal stays primary-key identity,
 including a custom model that has a `content_type` foreign key.
 
 `has_perm`, `.permitted()`, `get_permitted_users`, and
-`authorization_required` bind the codename to the protected model's content
+`permission_required` bind the codename to the protected model's content
 type. `trusts.E008` is removed. Each
 inquiry asks each backend; a backend that does not own the names
 contributes nothing. A runtime `.permitted()` call returns an empty
-queryset. `authorization_required` is 403 or 404. There is no system
+queryset. `permission_required` is 403 or 404. There is no system
 check for those decorator names.
 
 The [Django backend boundary](#django-auths-checks-before-calling-backends)
@@ -515,14 +515,14 @@ checks. Runtime denial should not fall back to a broader Trusts path.
 
 ## Trusts lockfile
 
-`python manage.py trusts_policy_sql` produces one-way review output containing
+`python manage.py trusts_lockfile` produces one-way review output containing
 the generated parameterized SQL. It lets reviewers inspect the queries and
 notice changes. The YAML is not a public schema or an input format.
 
 ### Renderer, connection, and stability boundary
 
 One lockfile records output from one selected Django database renderer.
-`TRUSTS_POLICY_DATABASE` selects the inspection alias; Django's `default`
+`TRUSTS_LOCKFILE_DATABASE` selects the inspection alias; Django's `default`
 alias is used when it is unset. Keep that choice consistent in every job that
 renders or checks one lockfile. The output reflects the selected renderer and
 does not imply equivalence with another database engine.
@@ -544,13 +544,13 @@ lockfile and review that diff with the upgrade.
 The SQL formatter accepts only the tokens it understands and fails closed on an
 unexpected token. It does not strip, guess, or return partially formatted SQL.
 
-`TRUSTS_POLICY_LOCKFILE` may select an explicit absolute path; relative paths
+`TRUSTS_LOCKFILE` may select an explicit absolute path; relative paths
 are errors. Otherwise django-trusts uses the conventional lockfile under an
 absolute `BASE_DIR`.
 
 The Django model check `trusts.E009` compares the generated bytes with the
 committed file. It does not parse the YAML and is not a request-time
-authorization gate. See the [setup guide](index.rst#permission-policy-in-sql)
+authorization gate. See the [setup guide](index.rst#trusts-lockfile)
 for lockfile-generation and CI-check commands.
 
 ### What equality does not prove
@@ -595,7 +595,7 @@ answer:
 5. Is the final authorization query still within its tested statement bound?
 6. Did any unsupported database, callback, private registry, or private IR
    surface become reachable?
-7. If a policy lockfile is in play, does the lockfile diff show only the
+7. If a lockfile is in play, does the lockfile diff show only the
    changes you meant to make?
 8. If the implementation disagrees with this guide, is the code wrong, is the
    guide wrong, or has an explicit design decision changed the boundary?

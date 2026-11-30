@@ -479,7 +479,7 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
         self._assert_unique(self._authorized(handle, self.alice, self.read), [self.secret])
         self._assert_unique(self._authorized(handle, self.alice, self.add), [self.spec])
 
-    def test_policy_sql_describes_the_collection_without_a_group_leg(self):
+    def test_lockfile_describes_the_collection_without_a_group_leg(self):
         org = yaml.safe_load(render_configured_policy(self.org_handle))
         access = yaml.safe_load(render_configured_policy(self.access_handle))
         classic = yaml.safe_load(render_configured_policy(self.classic))

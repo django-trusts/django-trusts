@@ -25,7 +25,7 @@ from django.test.utils import CaptureQueriesContext, isolate_apps
 
 from tests.support import compiler, published_class_catalog
 from trusts.backends import TrustModelBackendMixin
-from trusts.decorators import authorization_required, filter_by_permitted_content
+from trusts.decorators import permission_required, filter_by_permitted_content
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.functions import Coalesce, Lower, Reachable
 from trusts.plan.grammar import REACHABLE_NAME
@@ -427,7 +427,7 @@ class UnknownEntryTests(TransactionTestCase):
                             ) else set()
                             self.assertEqual(found, holders)
 
-                @authorization_required(Desk, PERM, conditions=('no_room',))
+                @permission_required(Desk, PERM, conditions=('no_room',))
                 def roomless(request, pk):
                     return HttpResponse('ok')
 
@@ -1463,7 +1463,7 @@ class EntryPointParityTests(TransactionTestCase):
                 content=task.__class__, conditions=conditions,
             ).values_list('pk', flat=True))
 
-            @authorization_required(
+            @permission_required(
                 task.__class__, code, conditions=conditions,
             )
             def guarded(request, pk):

@@ -412,9 +412,9 @@ class Issue300UserAnnotationTest(TransactionTestCase):
             handle.register(trust=NoteGrant, user='user', permission='permission', content='note')
             candidates = Note.objects.annotate(a=Value(1, output_field=CharField()))
             with override_settings(TRUSTS_SQL_BIND_ONCE=False):
-                plain = built_catalog(handle).filter_authorized(candidates, user, permission)
+                plain = built_catalog(handle).filter_permitted(candidates, user, permission)
                 plain_values = list(plain.values_list('a', flat=True))
-            bound = built_catalog(handle).filter_authorized(candidates, user, permission)
+            bound = built_catalog(handle).filter_permitted(candidates, user, permission)
             bound_values = list(bound.values_list('a', flat=True))
             self.assertEqual(plain_values, ['1'])
             self.assertEqual(bound_values, ['1'])
@@ -466,19 +466,19 @@ class Issue300AlongRetargetFallbackTest(TransactionTestCase):
             candidates = RetargetNode.objects.order_by('pk')
             with patch('trusts.plan.recursions._render_reach_sql', _render_parenthesized_depth):
                 with override_settings(TRUSTS_SQL_BIND_ONCE=False):
-                    plain = built_catalog(handle).filter_authorized(candidates, user, permission)
+                    plain = built_catalog(handle).filter_permitted(candidates, user, permission)
                     plain_rows = list(plain)
                     plain_sql = plain.query.sql_with_params()
                     plain_has = built_catalog(handle).has_perm(user, '%s.%s' % (permission.content_type.app_label, permission.codename), node)
                     plain_doc = yaml.safe_load(render_configured_policy(handle))
                 bind_once_module._warned = False
                 with self.assertLogs('trusts', level='WARNING') as logs:
-                    bound = built_catalog(handle).filter_authorized(candidates, user, permission)
+                    bound = built_catalog(handle).filter_permitted(candidates, user, permission)
                     bound_rows = list(bound)
                     bound_sql = bound.query.sql_with_params()
                     bound_has = built_catalog(handle).has_perm(user, '%s.%s' % (permission.content_type.app_label, permission.codename), node)
                     bound_doc = yaml.safe_load(render_configured_policy(handle))
-                    list(built_catalog(handle).filter_authorized(candidates, user, permission))
+                    list(built_catalog(handle).filter_permitted(candidates, user, permission))
                     render_configured_policy(handle)
             self.assertEqual(len(logs.records), 1)
             message = logs.records[0].getMessage()

@@ -65,7 +65,7 @@ log.
   permission/object pairs deny. See the [migration record](migrates.md#permission-content-type-must-match-the-object-267)
   and [#269].
 
-- **Inspectable SQL and a lockfile.** django-trusts now has inspectable SQL and a lockfile ([security audit](security-audit.md#authorization-policy-sql-and-lockfile), [#252], [#292]).
+- **Inspectable SQL and a lockfile.** django-trusts now has inspectable SQL and a lockfile ([security audit](security-audit.md#trusts-lockfile), [#252], [#292]).
 
 [#252]: https://github.com/django-trusts/django-trusts/pull/252
 [#254]: https://github.com/django-trusts/django-trusts/pull/254

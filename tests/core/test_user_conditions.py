@@ -22,7 +22,7 @@ from tests.support import scoped_permitted_content as filter_by_permitted_conten
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
 from trusts.plan.contents import granted
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 from trusts.models import PermittedQuerySet, PermittedUsersManagerMixin
 urlpatterns = [path('admin/', admin.site.urls)]
 
@@ -1087,7 +1087,7 @@ def _guard_request(user):
     request.user = user
     return request
 
-class AuthorizationRequiredSuperuserTest(KernelHostRequiredMixin, TestCase):
+class PermissionRequiredSuperuserTest(KernelHostRequiredMixin, TestCase):
     """The view guard follows the override. It does not copy ``has_perm``."""
 
     def setUp(self):
@@ -1103,7 +1103,7 @@ class AuthorizationRequiredSuperuserTest(KernelHostRequiredMixin, TestCase):
 
     def _view(self, **flags):
 
-        @authorization_required(Document, self.perm, **flags)
+        @permission_required(Document, self.perm, **flags)
         def view(request, pk):
             return 'ok'
         return view

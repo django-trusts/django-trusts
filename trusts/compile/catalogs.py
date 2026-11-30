@@ -164,7 +164,7 @@ class Catalog(object):
         )
         return False if matched is None else bool(matched)
 
-    def filter_authorized(self, queryset, user, permission, *,
+    def filter_permitted(self, queryset, user, permission, *,
                           skipped=None, **skip_flags):
         """Q2: rows of ``queryset`` ``user`` may access for ``permission``."""
         if (
@@ -537,7 +537,7 @@ class Catalog(object):
     def _question_content_grant(self, content_model, user, permission):
         if isinstance(permission, str):
             return self._string_content_grant(content_model, user, permission)
-        return self.filter_authorized(
+        return self.filter_permitted(
             content_model._meta.concrete_model._default_manager.all(),
             user, permission,
         )

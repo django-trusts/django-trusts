@@ -2,7 +2,7 @@ from tests.support import (
     listed_relationship, configured_catalog, replay_recorder, compiler,
     register_installed_document_app,
 )
-"""#138: authorization_required Trusts-only pk guard."""
+"""#138: permission_required Trusts-only pk guard."""
 from contextlib import contextmanager
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Permission
@@ -17,7 +17,7 @@ from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.models import Document, DocumentGrant
 from tests.myapp.settings import AUTHENTICATION_BACKENDS, INSTALLED_APPS
 from trusts.errors import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 
 
 class AlwaysGrantBackend(object):
@@ -44,36 +44,36 @@ def _permission(codename, name):
     permission, _created = Permission.objects.get_or_create(content_type=ct, codename=codename, defaults={'name': name})
     return permission
 
-@authorization_required(Document, 'myapp.change_document')
+@permission_required(Document, 'myapp.change_document')
 def _edit(request, pk):
     return 'ok'
 
-@authorization_required(Document, 'myapp.change_document', ('non_confidential',))
+@permission_required(Document, 'myapp.change_document', ('non_confidential',))
 def _edit_non_confidential(request, pk):
     return 'ok'
 
-@authorization_required(Document, 'myapp.can_publish')
+@permission_required(Document, 'myapp.can_publish')
 def _publish(request, pk):
     return 'ok'
 
-class AuthorizationRequiredDeclarationTest(SimpleTestCase):
+class PermissionRequiredDeclarationTest(SimpleTestCase):
 
     def test_declaration_rejects_non_tuple_conditions_and_colon_permission(self):
         with self.assertRaises(TypeError):
-            authorization_required(Document, 'myapp.change_document', 'non_confidential')
+            permission_required(Document, 'myapp.change_document', 'non_confidential')
         with self.assertRaises(TypeError):
-            authorization_required(Document, 'myapp.change_document', ['non_confidential'])
+            permission_required(Document, 'myapp.change_document', ['non_confidential'])
         with self.assertRaises(TypeError):
-            authorization_required(object, 'myapp.change_document')
+            permission_required(object, 'myapp.change_document')
         with self.assertRaises(TrustsConfigurationError):
-            authorization_required(Document, 'myapp.change_document:non_confidential')
+            permission_required(Document, 'myapp.change_document:non_confidential')
         with self.assertRaises(TrustsConfigurationError):
-            authorization_required(Document, 'myapp.change_document', ('non_confidential', 'non_confidential'))
+            permission_required(Document, 'myapp.change_document', ('non_confidential', 'non_confidential'))
         with self.assertRaises(TrustsConfigurationError):
-            authorization_required(Document, 'otherapp.change_document')
+            permission_required(Document, 'otherapp.change_document')
 
 @override_settings(AUTHENTICATION_BACKENDS=AUTHENTICATION_BACKENDS, INSTALLED_APPS=INSTALLED_APPS)
-class AuthorizationRequiredTest(KernelHostRequiredMixin, TestCase):
+class PermissionRequiredTest(KernelHostRequiredMixin, TestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -155,7 +155,7 @@ class AuthorizationRequiredTest(KernelHostRequiredMixin, TestCase):
             _publish(_request(self.alice), pk=self.secret.pk)
 
     def test_unknown_condition_fails_closed_on_first_use(self):
-        @authorization_required(Document, 'myapp.change_document', ('missing_138',))
+        @permission_required(Document, 'myapp.change_document', ('missing_138',))
         def _bad(request, pk):
             return 'no'
         for user in (self.alice, self.superuser):
@@ -164,7 +164,7 @@ class AuthorizationRequiredTest(KernelHostRequiredMixin, TestCase):
                     _bad(_request(user), pk=self.open_doc.pk)
 
     def test_unsupported_model_fails_closed_without_sql(self):
-        @authorization_required(DocumentGrant, 'myapp.change_documentgrant')
+        @permission_required(DocumentGrant, 'myapp.change_documentgrant')
         def _unsupported(request, pk):
             return 'no'
         granted = DocumentGrant.objects.order_by('pk').first()
@@ -249,7 +249,7 @@ def _extra_grant_models():
     return (ExtraDocumentGrant, OtherPermission, OtherPermissionGrant)
 
 @override_settings(AUTHENTICATION_BACKENDS=AUTHENTICATION_BACKENDS, INSTALLED_APPS=INSTALLED_APPS)
-class AuthorizationRequiredCompositionTest(KernelHostRequiredMixin, TransactionTestCase):
+class PermissionRequiredCompositionTest(KernelHostRequiredMixin, TransactionTestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -329,7 +329,7 @@ class AuthorizationRequiredCompositionTest(KernelHostRequiredMixin, TransactionT
         handle_b.add_named_filter(Document, 'split_b_138', lambda u, p, o: o.confidential != True)
         names = ('split_a_138', 'split_b_138')
 
-        @authorization_required(Document, 'myapp.change_document', names)
+        @permission_required(Document, 'myapp.change_document', names)
         def _split(request, pk):
             return 'no'
         with listed_relationship((handle_a, handle_b)):
@@ -344,7 +344,7 @@ class AuthorizationRequiredCompositionTest(KernelHostRequiredMixin, TransactionT
         extra.register(trust=self.OtherPermissionGrant, user='user', permission='permission', content='document')
         extra.add_named_filter(Document, 'only_other_138', lambda u, p, o: o.confidential != True)
 
-        @authorization_required(Document, 'myapp.change_document', ('only_other_138',))
+        @permission_required(Document, 'myapp.change_document', ('only_other_138',))
         def _other(request, pk):
             return 'no'
         with listed_relationship((primary, extra)):

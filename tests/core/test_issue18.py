@@ -428,7 +428,7 @@ class LongPathAuthorizationTest(TransactionTestCase):
         with self.assertNumQueries(1):
             via_obj = built_catalog(self.registry).has_permission(principal, obj, token)
         with self.assertNumQueries(1):
-            via_list = obj in list(built_catalog(self.registry).filter_authorized(self.Artifact.objects.filter(pk=obj.pk), principal, token))
+            via_list = obj in list(built_catalog(self.registry).filter_permitted(self.Artifact.objects.filter(pk=obj.pk), principal, token))
         with listed_relationship(self._handles()):
             with self.assertNumQueries(1):
                 via_manager = obj in list(self.Artifact.objects.filter(pk=obj.pk).authorized(principal, token))
@@ -466,7 +466,7 @@ class LongPathAuthorizationTest(TransactionTestCase):
     def test_fixed_query_object_list_and_enumeration_agree(self):
         self.hall.badges.add(self.read)
         with self.assertNumQueries(0):
-            qs = built_catalog(self.registry).filter_authorized(self.Artifact.objects.all(), self.actor, self.read)
+            qs = built_catalog(self.registry).filter_permitted(self.Artifact.objects.all(), self.actor, self.read)
             enumerated = built_catalog(self.registry).permissions_for(self.actor, self.artifact)
         self.assertIsInstance(qs, QuerySet)
         self.assertIsInstance(enumerated, QuerySet)
@@ -475,7 +475,7 @@ class LongPathAuthorizationTest(TransactionTestCase):
             self.assertEqual(_pks(qs), {self.artifact.pk})
         with self.assertNumQueries(1):
             self.assertEqual(_pks(enumerated), {self.read.pk})
-        sql = str(built_catalog(self.registry).filter_authorized(self.Artifact.objects.all(), self.actor, self.read).query).lower().replace('_', '').replace('"', '')
+        sql = str(built_catalog(self.registry).filter_permitted(self.Artifact.objects.all(), self.actor, self.read).query).lower().replace('_', '').replace('"', '')
         self.assertIn('exists', sql)
         self.assertIn('placement', sql)
         self.assertIn('cluster', sql)
@@ -694,7 +694,7 @@ class SelfReferentialPrefixScopeTest(TransactionTestCase):
         with self.assertNumQueries(1):
             self.assertFalse(built_catalog(self.registry).has_permission(self.holder, self.parent, self.add))
         with self.assertNumQueries(1):
-            self.assertEqual(_pks(built_catalog(self.registry).filter_authorized(self.Node.objects.all(), self.holder, self.add)), {self.child.pk})
+            self.assertEqual(_pks(built_catalog(self.registry).filter_permitted(self.Node.objects.all(), self.holder, self.add)), {self.child.pk})
         with self.assertNumQueries(1):
             self.assertEqual(_pks(built_catalog(self.registry).permissions_for(self.holder, self.child)), {self.add.pk})
         with self.assertNumQueries(1):

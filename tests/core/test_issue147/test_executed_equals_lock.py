@@ -20,10 +20,10 @@ from tests.core.test_issue147.test_sql_export import (
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
 from tests.support import published_class_catalog
-from trusts.inspect.format import _format_policy_sql
+from trusts.inspect.format import _format_lockfile_sql
 from trusts.inspect.snapshot import (
     CONVENTIONAL_LOCKFILE_NAME,
-    render_policy_sql_bytes,
+    render_lockfile,
 )
 from trusts.models import PermittedQuerySet, PermittedUsersMixin
 
@@ -57,7 +57,7 @@ def _runtime_value(token, *, user, content, permission):
 def _where_clause(query):
     """The ``WHERE`` text of one compiled statement."""
     sql, _params = query.get_compiler(using='default').as_sql()
-    formatted = _format_policy_sql(sql)
+    formatted = _format_lockfile_sql(sql)
     marker = '\nWHERE '
     start = formatted.find(marker)
     if start < 0:
@@ -124,7 +124,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         golden = yaml.safe_load(GOLDEN_SQLITE)['backends'][0]['contents'][0]
         with published_class_catalog(DocumentBackend, _document_handle()) as catalog:
             del catalog
-            content = DocumentBackend().policy_document()['backends'][0]['contents'][0]
+            content = DocumentBackend().build_lockfile()['backends'][0]['contents'][0]
             cases = (
                 (
                     'has_perm',
@@ -259,7 +259,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         statements = _statements(run)
         self.assertEqual(len(statements), 1)
         sql, params = statements[0]
-        self.assertEqual(_format_policy_sql(sql), row['sql'])
+        self.assertEqual(_format_lockfile_sql(sql), row['sql'])
         expected = tuple(
             _runtime_value(token, user=user, content=doc, permission=permission)
             for token in row['params']
@@ -277,7 +277,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
 class LockRoundTripTest(SimpleTestCase):
 
     def test_e009_accepts_the_rendered_rows(self):
-        payload = render_policy_sql_bytes()
+        payload = render_lockfile()
         document = yaml.safe_load(payload)
         rows = [
             content
@@ -297,8 +297,8 @@ class LockRoundTripTest(SimpleTestCase):
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
             target.write_bytes(payload)
             with override_settings(
-                TRUSTS_POLICY_LOCKFILE=str(target),
-                TRUSTS_POLICY_DATABASE=None,
+                TRUSTS_LOCKFILE=str(target),
+                TRUSTS_LOCKFILE_DATABASE=None,
             ):
                 self.assertEqual(_e009(), [])
                 target.write_bytes(payload.replace(

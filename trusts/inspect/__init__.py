@@ -1,4 +1,4 @@
-"""Policy lockfile, SQL formatting, and Django system checks.
+"""Trusts lockfile, SQL formatting, and Django system checks.
 
 This package is not a public import surface. Callers import the
 implementation modules directly (``trusts.inspect.snapshot``,

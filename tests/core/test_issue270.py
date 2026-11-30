@@ -15,7 +15,7 @@ from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.models import Document, DocumentGrant
 
 from trusts.errors import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 import trusts.models as query_mod
 from trusts.models import AuthorizedManager, AuthorizedQuerySet, PermittedManager, PermittedQuerySet, PermittedQuerySetMixin
 
@@ -35,15 +35,15 @@ def _view_allows(view, user, pk):
     except (PermissionDenied, Http404):
         return False
 
-@authorization_required(Document, 'myapp.change_document')
+@permission_required(Document, 'myapp.change_document')
 def _edit(request, pk):
     return 'ok'
 
-@authorization_required(Document, 'myapp.change_document', ('non_confidential',))
+@permission_required(Document, 'myapp.change_document', ('non_confidential',))
 def _edit_open(request, pk):
     return 'ok'
 
-@authorization_required(Document, 'myapp.can_publish')
+@permission_required(Document, 'myapp.can_publish')
 def _publish(request, pk):
     return 'ok'
 
@@ -155,7 +155,7 @@ class PermittedQuerySetTest(KernelHostRequiredMixin, TestCase):
                 self.assertEqual(_pks(self.docs.permitted(permission, self.alice)), {self.open_doc.pk})
                 self.assertIn(self.alice.pk, set(self.open_doc.get_permitted_users(permission).values_list('pk', flat=True)))
 
-    def test_parity_with_authorization_required(self):
+    def test_parity_with_permission_required(self):
         cases = ((_edit, 'myapp.change_document', (), self.alice, self.open_doc, True), (_edit, 'myapp.change_document', (), self.bob, self.open_doc, False), (_edit, 'myapp.change_document', (), self.alice, self.secret, True), (_edit_open, 'myapp.change_document', ('non_confidential',), self.alice, self.open_doc, True), (_edit_open, 'myapp.change_document', ('non_confidential',), self.alice, self.secret, False), (_edit_open, 'myapp.change_document', ('non_confidential',), self.bob, self.open_doc, False), (_publish, 'myapp.can_publish', (), self.alice, self.open_doc, True), (_publish, 'myapp.can_publish', (), self.bob, self.open_doc, False))
         for view, permission, conditions, user, document, allowed in cases:
             with self.subTest(permission=permission, user=user.username, document=document.title):

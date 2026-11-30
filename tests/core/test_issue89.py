@@ -107,7 +107,7 @@ class BuiltPlanProjectionsTest(KernelHostRequiredMixin, TestCase):
         exists = plan.content_exists(user, permission)
         self.assertIsNotNone(exists)
         qs = Document.objects.all()
-        filtered = built_catalog(registry).filter_authorized(qs, user, permission)
+        filtered = built_catalog(registry).filter_permitted(qs, user, permission)
         self.assertIs(filtered.model, Document)
 
 class _CatalogRestoreMixin(object):

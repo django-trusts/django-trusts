@@ -223,7 +223,7 @@ def _handle(registry):
     return registry
 
 
-class Issue255PolicySqlTest(SimpleTestCase):
+class Issue255LockfileTest(SimpleTestCase):
 
     def test_lockfile_adds_reverse_predicate_with_content_and_permission_binds(self):
         document = yaml.safe_load(render_configured_policy(_document_handle()))

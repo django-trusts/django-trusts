@@ -1,6 +1,6 @@
-"""SQL-first authorization policy export and lockfile check.
+"""SQL-first Trusts lockfile export and lockfile check.
 
-``trusts_policy_sql`` renders schema version 1 as canonical YAML.
+``trusts_lockfile`` renders schema version 1 as canonical YAML.
 Each backend lists ``contents`` by model. A content owns its trust
 legs, the compiled SQL for ``permitted``, ``has_perm``,
 ``get_all_permissions``, and ``get_permitted_users`` when it has trusts,
@@ -10,7 +10,7 @@ and its named filters. ``get_permitted_users`` is the reverse
 content-and-permission-to-users predicate for that backend, not
 Django's outer superuser rule and not other backends.
 ``permitted`` is the artifact name for today's ``.authorized()`` list
-query. The runtime API is not renamed. The alias is not stored.
+query. That queryset method is not renamed here. The alias is not stored.
 Each ``sql`` value is broken between tokens onto predictable lines.
 The token sequence is the statement Django compiled.
 ``trusts.E009`` compares the rendered bytes to the committed file and
@@ -42,11 +42,11 @@ from django.db.models.expressions import Value
 from django.db.models.lookups import Lookup
 
 from trusts.errors import TrustsConfigurationError
-from trusts.inspect.format import _format_policy_sql
+from trusts.inspect.format import _format_lockfile_sql
 from trusts.inspect.yaml import (
-    PolicyYamlError,
+    LockfileYamlError,
     canonical_float_scalar,
-    dump_policy_yaml,
+    dump_lockfile_yaml,
 )
 from trusts.utils import trusts_bind_once
 from django.conf import global_settings, settings
@@ -56,8 +56,8 @@ from django.db import connections
 
 
 SCHEMA_VERSION = 1
-CHECK_ID_POLICY_LOCK = 'trusts.E009'
-CONVENTIONAL_LOCKFILE_NAME = 'trusts-policy.lock.yaml'
+CHECK_ID_LOCKFILE = 'trusts.E009'
+CONVENTIONAL_LOCKFILE_NAME = 'trusts.lock.yaml'
 # One id segment. Trust and named-filter ids are these segments joined
 # by ``__``. Export rejects any other named-filter code.
 _PORTABLE_ID_SEGMENT = re.compile(r'[A-Za-z0-9_]+')
@@ -89,18 +89,18 @@ _TEXT_SENTINEL_TYPES = frozenset((
 # context var is set, so another thread's SQLCompiler.compile is the
 # Django method.
 _export_scope = contextvars.ContextVar(
-    'trusts_policy_sql_export', default=None,
+    'trusts_lockfile_export', default=None,
 )
 _classifying_classes = {}
 _classifying_class_lock = threading.Lock()
 _ctx = threading.local()
 
 
-class PolicyLockLocation(object):
+class LockfileLocation(object):
     """Exact lockfile path plus how presence was classified.
 
     ``path`` is absolute. ``explicit`` is true when the path came from
-    ``TRUSTS_POLICY_LOCKFILE`` or a command override. ``state`` is
+    ``TRUSTS_LOCKFILE`` or a command override. ``state`` is
     ``absent``, ``present``, ``missing_parent``, ``not_a_directory``, or
     ``permission``. Classification inspects this path and its immediate
     parent only.
@@ -114,7 +114,7 @@ class PolicyLockLocation(object):
         self.state = state
 
     def __repr__(self):
-        return '<PolicyLockLocation %s explicit=%s %s>' % (
+        return '<LockfileLocation %s explicit=%s %s>' % (
             self.state, self.explicit, self.path,
         )
 
@@ -136,11 +136,11 @@ class _Symbol(object):
         return self is other
 
 
-def resolve_policy_database(override=None):
-    """Return the database alias used to render policy SQL.
+def resolve_lockfile_database(override=None):
+    """Return the database alias used to render lockfile.
 
     ``override`` is the ``--database`` value for one command process.
-    Otherwise ``settings.TRUSTS_POLICY_DATABASE`` is used. Unset or
+    Otherwise ``settings.TRUSTS_LOCKFILE_DATABASE`` is used. Unset or
     ``None`` selects Django's ``default`` alias. A non-empty
     ``DATABASES`` key selects that alias. Any other value is a
     configuration error. The alias is not written into the document.
@@ -151,7 +151,7 @@ def resolve_policy_database(override=None):
     elif not settings.configured:
         alias = DEFAULT_DB_ALIAS
     else:
-        alias = getattr(settings, 'TRUSTS_POLICY_DATABASE', None)
+        alias = getattr(settings, 'TRUSTS_LOCKFILE_DATABASE', None)
         if alias is None:
             alias = DEFAULT_DB_ALIAS
     databases = {}
@@ -164,7 +164,7 @@ def resolve_policy_database(override=None):
         or alias not in databases
     ):
         raise TrustsConfigurationError(
-            'TRUSTS_POLICY_DATABASE must be unset or a configured '
+            'TRUSTS_LOCKFILE_DATABASE must be unset or a configured '
             'DATABASES alias, not %r.' % (alias,)
         )
     return alias
@@ -192,13 +192,13 @@ def _installed_document(*, alias=None):
             continue
         seen.add(marker)
         chosen.append(catalog)
-    return _build_document(tuple(chosen), resolve_policy_database(alias))
+    return _build_document(tuple(chosen), resolve_lockfile_database(alias))
 
 
-def render_policy_sql_bytes(*, alias=None):
-    """Return the schema-1 policy SQL document as UTF-8 bytes.
+def render_lockfile(*, alias=None):
+    """Return the schema-1 Trusts lockfile as UTF-8 encoded text.
 
-    ``alias`` overrides ``TRUSTS_POLICY_DATABASE`` for this call only.
+    ``alias`` overrides ``TRUSTS_LOCKFILE_DATABASE`` for this call only.
     The document is ``_installed_document()`` for the configured backends.
     Compilation uses ``as_sql()`` / ``sql_with_params()`` and does not
     execute the exported statements. A failure raises before a partial
@@ -207,7 +207,7 @@ def render_policy_sql_bytes(*, alias=None):
     return _dump_document(_installed_document(alias=alias))
 
 
-def write_policy_lock(payload, *, override=None):
+def write_lockfile(payload, *, override=None):
     """Write ``payload`` to the resolved lockfile path.
 
     Parent directories are not created. The payload is the same byte
@@ -215,14 +215,14 @@ def write_policy_lock(payload, *, override=None):
     """
     if not isinstance(payload, bytes):
         raise TypeError(
-            'Policy lock payload must be bytes, not %s.'
+            'Trusts lockfile payload must be bytes, not %s.'
             % type(payload).__name__
         )
     location = resolve_lockfile_path(override=override)
     _require_writable_parent(location)
     if location.state == 'present' and _lockfile_is_directory(location.path):
         raise TrustsConfigurationError(
-            'Policy lock path is a directory: %s.' % location.path
+            'Trusts lockfile path is a directory: %s.' % location.path
         )
     _atomic_write(location.path, payload)
     return location.path
@@ -232,9 +232,9 @@ def resolve_lockfile_path(*, override=None):
     """Return the lockfile location. Never consults the process CWD.
 
     ``override`` is an explicit path. When it is omitted, a set
-    ``settings.TRUSTS_POLICY_LOCKFILE`` (anything other than ``None``)
+    ``settings.TRUSTS_LOCKFILE`` (anything other than ``None``)
     is the explicit path. Otherwise the conventional path is
-    ``settings.BASE_DIR / "trusts-policy.lock.yaml"`` when ``BASE_DIR``
+    ``settings.BASE_DIR / "trusts.lock.yaml"`` when ``BASE_DIR``
     is an absolute path string or ``Path``. A missing or relative
     ``BASE_DIR`` is not usable and requires an explicit absolute path.
     Relative explicit paths fail closed. This function does not create
@@ -252,17 +252,17 @@ def resolve_lockfile_path(*, override=None):
             base = _usable_base_dir()
             if base is None:
                 raise TrustsConfigurationError(
-                    'Policy lock requires an absolute TRUSTS_POLICY_LOCKFILE '
+                    'Trusts lockfile requires an absolute TRUSTS_LOCKFILE '
                     'when BASE_DIR is unset or not absolute. The process '
                     'working directory is not used.'
                 )
             path = base / CONVENTIONAL_LOCKFILE_NAME
             explicit = False
-    return PolicyLockLocation(path, explicit, _classify_lockfile(path))
+    return LockfileLocation(path, explicit, _classify_lockfile(path))
 
 
-class _PolicyVisitor(object):
-    """Snapshot visitor: renders each walked question to policy SQL.
+class _LockfileVisitor(object):
+    """Snapshot visitor: renders each walked question to lockfile.
 
     Supplies the alias and the user/permission/content sentinels for one
     catalog. ``visit(question)`` calls that question and renders the
@@ -309,7 +309,7 @@ class _PolicyVisitor(object):
                 rows.append({
                     'model': _model_label(prefix),
                     'params': _present_params(symbols),
-                    'sql': _format_policy_sql(sql),
+                    'sql': _format_lockfile_sql(sql),
                 })
             if rows:
                 content['filter_by_permitted_content'] = rows
@@ -336,7 +336,7 @@ class _PolicyVisitor(object):
             )
         else:
             raise TrustsConfigurationError(
-                'Policy SQL visitor cannot render question %r.'
+                'Lockfile visitor cannot render question %r.'
                 % (question.name,)
             )
         content[question.name] = _sql_row(_compile_queryset(
@@ -498,7 +498,7 @@ class _PolicyVisitor(object):
             if multi:
                 row['or_group'] = True
             trusts.append(row)
-        classifier_records = _policy_classifier_records(
+        classifier_records = _lockfile_classifier_records(
             records, delegations, model,
         )
         _require_shared_terminals(classifier_records, label)
@@ -518,13 +518,13 @@ def _build_document(catalogs, alias):
     engine = (settings.DATABASES.get(alias) or {}).get('ENGINE')
     if not isinstance(engine, str) or engine == '':
         raise TrustsConfigurationError(
-            'Policy SQL render alias %r has no DATABASES ENGINE.' % (alias,)
+            'Lockfile render alias %r has no DATABASES ENGINE.' % (alias,)
         )
     projected, seen = [], set()
     for catalog in catalogs:
         row = _project_backend(catalog, alias)
         if row['path'] in seen:
-            raise TrustsConfigurationError('Policy SQL render found duplicate backend paths.')
+            raise TrustsConfigurationError('Lockfile render found duplicate backend paths.')
         seen.add(row['path'])
         if row['contents']:
             projected.append(row)
@@ -532,7 +532,7 @@ def _build_document(catalogs, alias):
     return {
         'schema_version': SCHEMA_VERSION,
         'database': {'engine': engine},
-        'settings': _policy_settings(),
+        'settings': _lockfile_settings(),
         'backends': projected,
     }
 
@@ -547,7 +547,7 @@ def _resolved_setting(name):
     return getattr(global_settings, name)
 
 
-def _policy_settings():
+def _lockfile_settings():
     """Resolved settings that change generated SQL or this document.
 
     ``TRUSTS_SQL_BIND_ONCE`` goes through ``trusts_bind_once`` so an
@@ -580,13 +580,13 @@ def _project_backend(catalog, alias):
     path = catalog.path
     if not isinstance(path, str) or path == '':
         raise TrustsConfigurationError(
-            'Policy SQL render catalog is missing a configured path: %r.'
+            'Lockfile render catalog is missing a configured path: %r.'
             % (path,)
         )
     family = catalog.family
     if family != 'relationship':
         raise TrustsConfigurationError(
-            'Policy SQL render only serializes family %r; backend path '
+            'Lockfile render only serializes family %r; backend path '
             '%r has unsupported family %r.'
             % ('relationship', path, family)
         )
@@ -601,7 +601,7 @@ def _project_backend(catalog, alias):
 
 
 def _project_contents(catalog, alias, records, ids):
-    visitor = _PolicyVisitor(
+    visitor = _LockfileVisitor(
         catalog, alias,
         trust_ids={
             id(record): trust_id for record, trust_id in zip(records, ids)
@@ -670,7 +670,7 @@ def _sql_row(compiled):
     sql, symbols = compiled
     return {
         'params': _present_params(symbols),
-        'sql': _format_policy_sql(sql),
+        'sql': _format_lockfile_sql(sql),
     }
 
 
@@ -686,7 +686,7 @@ def _require_shared_terminals(records, label):
                 or getattr(record, '%s_target' % role) != target
             ):
                 raise TrustsConfigurationError(
-                    'Policy SQL on %s requires one %s model and target.'
+                    'Lockfile on %s requires one %s model and target.'
                     % (label, role)
                 )
 
@@ -699,7 +699,7 @@ def _delegation_relation(record, role):
     }
 
 
-def _policy_classifier_records(records, delegations, model):
+def _lockfile_classifier_records(records, delegations, model):
     """Ordinary records that classify policy-lock bind placeholders.
 
     A delegation-only content group has no permission terminal of its
@@ -709,7 +709,7 @@ def _policy_classifier_records(records, delegations, model):
     selected = tuple(records)
     if not selected:
         raise TrustsConfigurationError(
-            'Policy SQL found no ordinary sponsor grant for delegated '
+            'Lockfile found no ordinary sponsor grant for delegated '
             'content %s.' % _model_label(model)
         )
     for delegation in delegations:
@@ -720,7 +720,7 @@ def _policy_classifier_records(records, delegations, model):
             or delegation.delegate_target != first.user_target
         ):
             raise TrustsConfigurationError(
-                'Policy SQL on %s requires delegate and ordinary user '
+                'Lockfile on %s requires delegate and ordinary user '
                 'terminals to share one model and target.'
                 % _model_label(model)
             )
@@ -813,7 +813,7 @@ _COMPARISON_SIGNS = {
 }
 
 
-class _PolicyConditionText(object):
+class _LockfileConditionText(object):
     """Render one stored predicate as a policy-lock condition line.
 
     Text stays here. Nested ``and`` inside ``and``, and ``or`` inside
@@ -891,7 +891,7 @@ def _render_condition(condition, *, permission_token='$permission.id'):
     """
     if condition is None:
         return None
-    return _PolicyConditionText(permission_token).render(condition)
+    return _LockfileConditionText(permission_token).render(condition)
 
 
 def _condition_path(operand):
@@ -1116,7 +1116,7 @@ def _fallback_sentinel(field, alias):
     model = getattr(field, 'model', None)
     label = model._meta.label if model is not None else '?'
     raise TrustsConfigurationError(
-        'Policy SQL render could not build an unsaved sentinel for %s.%s '
+        'Lockfile render could not build an unsaved sentinel for %s.%s '
         '(%s).' % (label, field.attname, field.get_internal_type())
     )
 
@@ -1143,18 +1143,18 @@ def _compile_queryset(
         _ctx.reverse_users = False
     if not isinstance(sql, str):
         raise TrustsConfigurationError(
-            'Policy SQL render produced a non-text statement.'
+            'Lockfile render produced a non-text statement.'
         )
     return sql, _symbols_from_params(params)
 
 
 @django_checks.register(django_checks.Tags.models)
-def check_policy_sql_lockfile(app_configs, **kwargs):
-    """Compare the rendered policy SQL document to the lockfile.
+def check_lockfile(app_configs, **kwargs):
+    """Compare the rendered lockfile document to the lockfile.
 
     Registered as a model check, so plain ``manage.py check`` and
     ``manage.py check --tag models`` run it. A missing conventional
-    file reports nothing, even when ``TRUSTS_POLICY_DATABASE`` is
+    file reports nothing, even when ``TRUSTS_LOCKFILE_DATABASE`` is
     invalid: the check does not apply until that file is present or an
     explicit path is configured. When the check applies, a bad database
     alias, an explicit missing or unreadable file, and a byte mismatch
@@ -1171,11 +1171,11 @@ def check_policy_sql_lockfile(app_configs, **kwargs):
         message,
         hint=(
             'Silencing trusts.E009 removes the only lockfile enforcement. '
-            'Regenerate the file with trusts_policy_sql --lock after '
+            'Regenerate the file with trusts_lockfile --lock after '
             'reviewing the SQL.'
         ),
         obj=None,
-        id=CHECK_ID_POLICY_LOCK,
+        id=CHECK_ID_LOCKFILE,
     )]
 
 
@@ -1183,7 +1183,7 @@ def _lockfile_check_message():
     """Return an E009 message, or None when the check does not apply.
 
     Conventional absence is decided before the database alias is
-    resolved. An invalid ``TRUSTS_POLICY_DATABASE`` is reported only
+    resolved. An invalid ``TRUSTS_LOCKFILE_DATABASE`` is reported only
     when a conventional file is present or an explicit path is
     configured.
     """
@@ -1192,19 +1192,19 @@ def _lockfile_check_message():
     except TrustsConfigurationError as exc:
         if _configured_lock_override() is None:
             return None
-        resolve_policy_database(None)
+        resolve_lockfile_database(None)
         return str(exc)
     if not _lockfile_enforcement_applies(location):
         return None
-    resolve_policy_database(None)
+    resolve_lockfile_database(None)
     _presence_action(location, writing=False)
     raw = _read_lock_bytes(location)
     if raw is None:
         return None
-    live = render_policy_sql_bytes()
+    live = render_lockfile()
     if raw == live:
         return None
-    return 'Policy lock bytes differ: %s.' % location.path
+    return 'Trusts lockfile bytes differ: %s.' % location.path
 
 
 def _lockfile_enforcement_applies(location):
@@ -1412,7 +1412,7 @@ def _symbol_for_new_param(node, query=None):
                 {'const': _json_const(rhs)}, _const_hint(node, rhs),
             )
     raise TrustsConfigurationError(
-        'Policy SQL render could not classify a %s placeholder.'
+        'Lockfile render could not classify a %s placeholder.'
         % type(node).__name__
     )
 
@@ -1484,7 +1484,7 @@ def _const_hint(node, value):
     if target is not None and getattr(target, 'primary_key', False):
         return 'content pk'
     raise TrustsConfigurationError(
-        'Policy SQL render could not label a constant placeholder.'
+        'Lockfile render could not label a constant placeholder.'
     )
 
 
@@ -1544,7 +1544,7 @@ def _bind_name(node, record):
             labels.append('content.%s' % candidate.content_target)
     if not labels:
         raise TrustsConfigurationError(
-            'Policy SQL render could not label a %s bind.'
+            'Lockfile render could not label a %s bind.'
             % concrete._meta.label
         )
     if any(label != labels[0] for label in labels):
@@ -1576,7 +1576,7 @@ def _symbols_from_params(params):
     for param in params:
         if not isinstance(param, _Symbol):
             raise TrustsConfigurationError(
-                'Policy SQL render left an unclassified placeholder.'
+                'Lockfile render left an unclassified placeholder.'
             )
         symbols.append(param.payload)
     return symbols
@@ -1636,7 +1636,7 @@ def _json_const(value):
             'pk': _json_const(pk),
         }
     raise TrustsConfigurationError(
-        'Policy SQL render cannot record constant %r (%s).'
+        'Lockfile render cannot record constant %r (%s).'
         % (value, type(value).__name__)
     )
 
@@ -1646,15 +1646,15 @@ def _model_label(model):
     label = getattr(meta, 'label', None)
     if not isinstance(label, str) or label == '':
         raise TrustsConfigurationError(
-            'Policy SQL render expected a model, not %r.' % (model,)
+            'Lockfile render expected a model, not %r.' % (model,)
         )
     return label
 
 
 def _dump_document(document):
     try:
-        return dump_policy_yaml(document)
-    except PolicyYamlError as exc:
+        return dump_lockfile_yaml(document)
+    except LockfileYamlError as exc:
         raise TrustsConfigurationError(str(exc)) from exc
 
 
@@ -1662,7 +1662,7 @@ def _configured_lock_override():
 
     if not settings.configured:
         return None
-    return getattr(settings, 'TRUSTS_POLICY_LOCKFILE', None)
+    return getattr(settings, 'TRUSTS_LOCKFILE', None)
 
 
 def _usable_base_dir():
@@ -1686,20 +1686,20 @@ def _usable_base_dir():
 def _absolute_lock_path(value):
     if isinstance(value, bool) or not isinstance(value, (str, os.PathLike)):
         raise TrustsConfigurationError(
-            'Policy lock path must be an absolute path, not %s. It is not '
+            'Trusts lockfile path must be an absolute path, not %s. It is not '
             'resolved against the process working directory.'
             % type(value).__name__
         )
     text = os.fspath(value)
     if not isinstance(text, str):
         raise TrustsConfigurationError(
-            'Policy lock path must be an absolute path, not %s. It is not '
+            'Trusts lockfile path must be an absolute path, not %s. It is not '
             'resolved against the process working directory.'
             % type(text).__name__
         )
     if not Path(text).is_absolute():
         raise TrustsConfigurationError(
-            'Policy lock path must be absolute, not %r. It is not resolved '
+            'Trusts lockfile path must be absolute, not %r. It is not resolved '
             'against the process working directory.' % (text,)
         )
     return Path(text)
@@ -1731,26 +1731,26 @@ def _presence_action(location, *, writing):
     path = location.path
     if state == 'permission':
         raise TrustsConfigurationError(
-            'Policy lock permission denied: %s.' % path
+            'Trusts lockfile permission denied: %s.' % path
         )
     if state == 'missing_parent':
         raise TrustsConfigurationError(
-            'Policy lock parent directory is missing: %s.' % path.parent
+            'Trusts lockfile parent directory is missing: %s.' % path.parent
         )
     if state == 'not_a_directory':
         raise TrustsConfigurationError(
-            'Policy lock parent is not a directory: %s.' % path.parent
+            'Trusts lockfile parent is not a directory: %s.' % path.parent
         )
     if state == 'absent':
         if writing:
             return 'create'
         raise TrustsConfigurationError(
-            'Policy lock file is missing: %s.' % path
+            'Trusts lockfile is missing: %s.' % path
         )
     if state == 'present':
         return 'present'
     raise TrustsConfigurationError(
-        'Policy lock path state %r is unsupported.' % (state,)
+        'Trusts lockfile path state %r is unsupported.' % (state,)
     )
 
 
@@ -1776,18 +1776,18 @@ def _read_lock_bytes(location):
     """
     if _lockfile_is_directory(location.path):
         raise TrustsConfigurationError(
-            'Policy lock path is a directory: %s.' % location.path
+            'Trusts lockfile path is a directory: %s.' % location.path
         )
     try:
         return location.path.read_bytes()
     except PermissionError as exc:
         raise TrustsConfigurationError(
-            'Policy lock permission denied: %s.' % location.path
+            'Trusts lockfile permission denied: %s.' % location.path
         ) from exc
     except FileNotFoundError:
         if location.explicit:
             raise TrustsConfigurationError(
-                'Policy lock file is missing: %s.' % location.path
+                'Trusts lockfile is missing: %s.' % location.path
             )
         return None
 
@@ -1799,7 +1799,7 @@ def _atomic_write(path, payload):
     tmp_name = None
     try:
         fd, tmp_name = tempfile.mkstemp(
-            prefix='.trusts-policy.',
+            prefix='.trusts-lockfile.',
             suffix='.tmp',
             dir=os.fspath(parent),
         )
@@ -1813,15 +1813,15 @@ def _atomic_write(path, payload):
         tmp_name = None
     except PermissionError as exc:
         raise TrustsConfigurationError(
-            'Policy lock permission denied: %s.' % path
+            'Trusts lockfile permission denied: %s.' % path
         ) from exc
     except OSError as exc:
         if exc.errno in (errno.EISDIR, errno.ENOTDIR):
             raise TrustsConfigurationError(
-                'Policy lock path is a directory: %s.' % path
+                'Trusts lockfile path is a directory: %s.' % path
             ) from exc
         raise TrustsConfigurationError(
-            'Policy lock could not be written: %s.' % (exc,)
+            'Trusts lockfile could not be written: %s.' % (exc,)
         ) from exc
     finally:
         if fd is not None:

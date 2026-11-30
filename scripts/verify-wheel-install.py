@@ -275,11 +275,11 @@ def main() -> int:
     print('parse_perm_code', parse_perm_code)
     print('PermissionConditionError', PermissionConditionError)
     import trusts.decorators as decorators_mod
-    from trusts.decorators import authorization_required
-    if authorization_required is None:
-        raise SystemExit('library wheel lost authorization_required')
+    from trusts.decorators import permission_required
+    if permission_required is None:
+        raise SystemExit('library wheel lost permission_required')
     for _legacy in (
-        'P', 'R', 'K', 'G', 'O', 'permission_required', 'request_passes_test',
+        'P', 'R', 'K', 'G', 'O', 'request_passes_test',
     ):
         if hasattr(decorators_mod, _legacy):
             raise SystemExit(

@@ -22,7 +22,7 @@ from tests.core.pair_beta.backends import PairBetaBackend
 from tests.core.pair_beta.models import Binder, Page, PageDirect, PageGrant
 from tests.support import compiler, push_catalog
 from trusts.compile.appbuild import build_app_catalog
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 from trusts.errors import TrustsConfigurationError
 from trusts.models import PermittedUsersManagerMixin
 
@@ -575,7 +575,7 @@ class ListedBackendOrTest(TestCase):
             )), set())
             self.assertEqual(prefixes(backend=paths[name]), set())
             self.assertNotIn(self.holder, set(self._users(obj, backend=paths[name])))
-            guard = authorization_required(model, code, backend=paths[name])(
+            guard = permission_required(model, code, backend=paths[name])(
                 lambda request, pk: 'ok',
             )
             with self.assertRaises(PermissionDenied):
@@ -593,7 +593,7 @@ class ListedBackendOrTest(TestCase):
             )))
             self.assertIn(self.holder, set(self._users(obj, backend=path)))
             self.assertTrue(prefixes(backend=path))
-            guard = authorization_required(model, code, backend=path)(
+            guard = permission_required(model, code, backend=path)(
                 lambda request, pk: 'ok',
             )
             self.assertEqual(guard(_request(self.holder), pk=obj.pk), 'ok')

@@ -1,6 +1,6 @@
 """The four canonical questions live on the built catalog.
 
-``Catalog`` answers Q1 has_permission, Q2 filter_authorized
+``Catalog`` answers Q1 has_permission, Q2 filter_permitted
 (plus the scope-prefix variant filter_by_permitted_content), Q3
 permitted_users, and Q4 permissions_for (complete and group kinds),
 with production delegation semantics. ``Compiler`` stores rows;
@@ -124,12 +124,12 @@ class RegistryQuestionsTest(TransactionTestCase):
         self.assertFalse(built.has_perm(self.bob, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a))
         handle = self._production_handle(registry)
         self.assertEqual(built.has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a), instance_match(built_catalog(handle), self.doc_a, self.alice, self.read))
-        built_qs = built.filter_authorized(self.Document.objects.all(), self.alice, self.read)
+        built_qs = built.filter_permitted(self.Document.objects.all(), self.alice, self.read)
         self.assertEqual(_pks(built_qs), {self.doc_a.pk})
         self.assertEqual(_pks(built.permissions_for(self.alice, self.doc_a)), {self.read.pk})
         self.assertEqual(str(built.permissions_for(self.alice, self.doc_a).query), str(built_catalog(registry).permissions_for(self.alice, self.doc_a).query))
         self.assertEqual(built.has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a), built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a))
-        self.assertEqual(str(built.filter_authorized(self.Document.objects.all(), self.alice, self.read).query), str(built_catalog(registry).filter_authorized(self.Document.objects.all(), self.alice, self.read).query))
+        self.assertEqual(str(built.filter_permitted(self.Document.objects.all(), self.alice, self.read).query), str(built_catalog(registry).filter_permitted(self.Document.objects.all(), self.alice, self.read).query))
         self.assertEqual(_pks(built.permitted_users(self.doc_a, self.read)), {self.alice.pk})
         code = '%s.%s' % (self.read.content_type.app_label, self.read.codename)
         self.assertEqual(_pks(built.permitted_users(self.doc_a, code)), {self.alice.pk})
@@ -149,7 +149,7 @@ class RegistryQuestionsTest(TransactionTestCase):
         self.assertTrue(built.has_perm(self.bob, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a))
         self.assertEqual(built.has_perm(self.bob, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a), instance_match(built_catalog(handle), self.doc_a, self.bob, self.read))
         self.assertFalse(built.has_perm(self.outsider, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a))
-        self.assertEqual(_pks(built.filter_authorized(self.Document.objects.all(), self.bob, self.read)), {self.doc_a.pk})
+        self.assertEqual(_pks(built.filter_permitted(self.Document.objects.all(), self.bob, self.read)), {self.doc_a.pk})
         self.assertEqual(_pks(built.permissions_for(self.bob, self.doc_a)), {self.read.pk})
         self.assertEqual(
             str(built.permissions_for(self.bob, self.doc_a).query),
@@ -278,5 +278,5 @@ class RegistryQuestionsTest(TransactionTestCase):
         empty = built_catalog(empty_factory)
         self.assertFalse(empty.has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a))
         self.assertEqual(list(empty.permissions_for(self.alice, self.doc_a)), [])
-        self.assertEqual(list(empty.filter_authorized(self.Document.objects.all(), self.alice, self.read)), [])
+        self.assertEqual(list(empty.filter_permitted(self.Document.objects.all(), self.alice, self.read)), [])
         self.assertEqual(list(empty.permitted_users(self.doc_a, self.read)), [])

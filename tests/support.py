@@ -18,7 +18,7 @@ from trusts.backends import (
 from trusts.compile.appbuild import build_app_catalog
 from trusts.compile.compilers import Compiler
 from trusts.errors import TrustsConfigurationError
-from trusts.inspect.snapshot import render_policy_sql_bytes
+from trusts.inspect.snapshot import render_lockfile
 
 
 def built_catalog(compiler):
@@ -275,10 +275,10 @@ def restore_config_catalogs(saved):
 
 
 def render_configured_policy(*subjects):
-    """Publish registries and render policy SQL through the listed catalogs."""
+    """Publish registries and render lockfile through the listed catalogs."""
 
     with listed_relationship(subjects):
-        return render_policy_sql_bytes()
+        return render_lockfile()
 
 
 @contextmanager
@@ -290,10 +290,10 @@ def published_subjects(subjects):
 
 
 def render_published_subjects(*subjects):
-    """Render policy SQL for objects already shaped like catalogs."""
+    """Render lockfile for objects already shaped like catalogs."""
 
     with published_subjects(subjects):
-        return render_policy_sql_bytes()
+        return render_lockfile()
 
 
 def install_class_handle(backend_cls, factory):

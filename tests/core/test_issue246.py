@@ -315,7 +315,7 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
             self.assertFalse(self.backend.has_perm(self.alice, self.change_code, mixed))
             self.assertEqual(self.backend.get_group_permissions(self.alice, mixed), set())
             self.assertEqual(self.backend.get_group_permissions(self.alice, self.paper_c), {self.change_code})
-        granted = built_catalog(self.registry).filter_authorized(self.Paper.objects.order_by('pk'), self.alice, self.change)
+        granted = built_catalog(self.registry).filter_permitted(self.Paper.objects.order_by('pk'), self.alice, self.change)
         self.assertEqual(list(granted), [self.paper_a, self.paper_c, self.paper_d])
         with listed_relationship((self.handle,)):
             listed = sorted(self.Paper.objects.authorized(self.alice, self.change), key=lambda row: row.pk)
@@ -345,7 +345,7 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
             self.assertEqual(self.backend.get_group_permissions(self.bob, self.paper_d), set())
             self.assertFalse(self.backend.has_perm(self.bob, self.change_code, self.paper_d))
 
-    def test_policy_sql_records_the_compiler_owned_group_hop(self):
+    def test_lockfile_records_the_compiler_owned_group_hop(self):
         group_only = _handle(path='tests.core.issue246-policy-group')
         group_only.register(trust=self.GroupPaperGrant, user='group__user', group='group', content='paper')
         direct_only = _handle(path='tests.core.issue246-policy-direct')
@@ -499,7 +499,7 @@ class GroupPermissionCeilingJoinTest(TransactionTestCase):
             with self.subTest(label):
                 self.assertEqual(self._permission_codes(catalog.permissions_for(self.alice, target)), {self.read_code})
 
-    def test_policy_sql_shares_one_group_permissions_alias(self):
+    def test_lockfile_shares_one_group_permissions_alias(self):
         document = yaml.safe_load(render_configured_policy(self.handle))
         content = document['backends'][0]['contents'][0]
         for key in ('permitted', 'has_perm', 'get_all_permissions', 'get_group_permissions'):
