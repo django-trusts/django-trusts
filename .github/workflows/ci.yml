@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 env:
-  # django-trusts-zero #62. Lockfile names. #378 is repinned after #379 lands.
-  COMPANION_ZERO_SHA: c0cccff85abf16c99f85c91eb639713b1b38fcaa
-  # django-trusts-gh-permissions #62. Lockfile names.
-  COMPANION_GH_SHA: 5057012765874ea6e86bb7b079c49766153a1c95
+  # django-trusts-zero #62. User-first permitted. #378 is repinned after #379 lands.
+  COMPANION_ZERO_SHA: cdb7532e7957a1958ea48a825ccdbc87a1f2a26b
+  # django-trusts-gh-permissions #62. User-first permitted.
+  COMPANION_GH_SHA: 8552389be7f1fb69c658bf1cb3f18f3c0336fa1f
 
 jobs:
   tests:
