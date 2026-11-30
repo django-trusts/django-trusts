@@ -86,7 +86,9 @@ class LockfileYamlCodecTest(SimpleTestCase):
             cls.__module__.startswith('yaml._yaml')
             for cls in LockfileYamlDumper.__mro__
         ))
-        self.assertEqual(yaml.__version__, '6.0.3')
+        # Golden files pin the bytes. Later PyYAML releases stay allowed.
+        version = tuple(int(part) for part in yaml.__version__.split('.'))
+        self.assertGreaterEqual(version, (6, 0, 3))
 
     def test_every_const_form_round_trips_without_yaml_tags(self):
         values = (
