@@ -513,7 +513,7 @@ registered user conditions and overrides; they do not install a superuser overri
 Where practical, configuration failures should surface during startup or system
 checks. Runtime denial should not fall back to a broader Trusts path.
 
-## Authorization policy SQL and lockfile
+## Trusts lockfile
 
 `python manage.py trusts_policy_sql` produces one-way review output containing
 the generated parameterized SQL. It lets reviewers inspect the queries and
