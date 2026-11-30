@@ -28,11 +28,11 @@ from trusts.plan.conditions import (
 from trusts.plan.writers import compile_to_q
 from trusts.plan.contents import (
     _as_q,
-    _compile_granted,
+    _compile_permission_q,
     _compile_permitted_content_queryset,
     _ordinary_records,
     bind_filtered_queryset,
-    granted,
+    permission_q,
 )
 from trusts.plan.delegations import _sponsor_record_matches
 from trusts.plan.hops import (
@@ -183,12 +183,12 @@ class Catalog(object):
         denied, values = self._resolve_skipped(user, skip_flags, skipped)
         if denied:
             return queryset.none()
-        granted_q = _compile_granted(
+        permission_q = _compile_permission_q(
             self, queryset, user, permission,
             kind='complete', skipped=values,
         )
         return bind_filtered_queryset(
-            protected_row(queryset), granted_q, user_model=self.user_model,
+            protected_row(queryset), permission_q, user_model=self.user_model,
         )
 
     def filter_by_permitted_content(self, queryset, user, permission, *,
@@ -393,7 +393,7 @@ class Catalog(object):
             return False, False
         return True, _owns_selected_conditions(self, model, conditions)
 
-    def authorization_grant(self, candidates, user, model, permission,
+    def matching_q(self, candidates, user, model, permission,
                             conditions, binding, *, api, skipped=()):
         """This catalog's permitted predicate and whether it owned the names.
 
@@ -411,14 +411,14 @@ class Catalog(object):
                 return None, False
             trees = _selected_filter_trees(self, model, conditions)
             with via_scope(filters=trees):
-                part = granted(
+                part = permission_q(
                     self, candidates, user, binding, kind='complete',
                     permission_model=Permission, skipped=skipped,
                 )
             if part is None:
                 return None, True
             return part & overlay, True
-        part = granted(
+        part = permission_q(
             self, candidates, user, binding, kind='complete',
             permission_model=Permission, skipped=skipped,
         )
@@ -426,9 +426,9 @@ class Catalog(object):
             return None, False
         return part, False
 
-    def complete_grant_q(self, candidates, user, permission, *, skipped=()):
+    def complete_permission_q(self, candidates, user, permission, *, skipped=()):
         """This catalog's complete permitted predicate, or None when it permits nothing."""
-        return granted(
+        return permission_q(
             self, candidates, user, permission,
             kind='complete', skipped=skipped,
         )
@@ -459,18 +459,18 @@ class Catalog(object):
     def prepare_has_perm(self, user_obj, permext, obj, *, skipped):
         model = _content_model(obj)
         if not isinstance(permext, str):
-            return PreparedInquiry(model, result=False)
+            return PreparedCheck(model, result=False)
         try:
             applabel, codename, cond = parse_perm_code(permext)
         except ValueError:
-            return PreparedInquiry(model, result=False)
+            return PreparedCheck(model, result=False)
         plan = self.plan_for(obj, user=user_obj)
         if not plan.applicable:
-            return PreparedInquiry(model, result=False)
+            return PreparedCheck(model, result=False)
         stored, extra_q = self._condition_overlay(permext, obj, user_obj)
         perm = '%s.%s' % (applabel, codename)
         if cond and stored is None:
-            return PreparedInquiry(model, result=False)
+            return PreparedCheck(model, result=False)
         binding = permission_binding(perm, model)
         values = dict(skipped) if isinstance(skipped, dict) else {}
         selected = () if stored is None else (stored[1],)
@@ -482,9 +482,9 @@ class Catalog(object):
                     permission_model=Permission, skipped=values,
                 )
             if bound is None:
-                return PreparedInquiry(model, result=False)
-            qs, granted_q = bound
-            return PreparedInquiry(model, qs=qs, granted_q=granted_q)
+                return PreparedCheck(model, result=False)
+            qs, permission_q = bound
+            return PreparedCheck(model, qs=qs, permission_q=permission_q)
         with via_scope(filters=selected):
             queryset = _bound_saved_row(
                 self, obj, user_obj, binding,
@@ -492,8 +492,8 @@ class Catalog(object):
                 permission_model=Permission, skipped=values,
             )
         if queryset is None:
-            return PreparedInquiry(model, result=False)
-        return PreparedInquiry(model, qs=queryset)
+            return PreparedCheck(model, result=False)
+        return PreparedCheck(model, qs=queryset)
 
     def _permission_codes(self, user_obj, obj, skip_flags, *, kind):
         denied, values = self._resolve_skipped(user_obj, skip_flags)
@@ -522,27 +522,27 @@ class Catalog(object):
                          require_user=True):
         if isinstance(skipped, dict) and not skip_flags:
             return False, skipped
-        inquiry = bind_checked_user(
+        check = bind_checked_user(
             subject, skip_flags=skip_flags, catalog=self,
             require_user=require_user,
         )
-        return inquiry.denied, inquiry.values
+        return check.denied, check.values
 
     def _question_has_perm(self, user, content, permission):
         if isinstance(permission, str):
             permission = permission_binding(permission, content.__class__)
-        inquiry = _instance_exists_query(self, content, user, permission)
-        return False if inquiry is None else inquiry
+        query = _instance_exists_query(self, content, user, permission)
+        return False if query is None else query
 
-    def _question_content_grant(self, content_model, user, permission):
+    def _question_permitted(self, content_model, user, permission):
         if isinstance(permission, str):
-            return self._string_content_grant(content_model, user, permission)
+            return self._string_permitted(content_model, user, permission)
         return self.filter_permitted(
             content_model._meta.concrete_model._default_manager.all(),
             user, permission,
         )
 
-    def _string_content_grant(self, content_model, user, code):
+    def _string_permitted(self, content_model, user, code):
         """``.permitted(str)``: the codename subquery on this content model."""
         model = content_model._meta.concrete_model
         app_label, codename = code.split('.', 1)
@@ -553,7 +553,7 @@ class Catalog(object):
         denied, values = self._resolve_skipped(user, {})
         if denied:
             return queryset.none()
-        predicate, _owned = self.authorization_grant(
+        predicate, _owned = self.matching_q(
             queryset, user, model, binding, (), binding,
             api='permitted', skipped=values,
         )
@@ -616,7 +616,7 @@ class Catalog(object):
         )
         return model._meta.concrete_model._default_manager.filter(compiled)
 
-    def _question_named_filter_grant(self, model, code, user, permission):
+    def _question_named_filter_check(self, model, code, user, permission):
         """``.permitted(user, code, conditions=(name,))`` for this catalog.
 
         ``permission`` is a codename string or a permission row. One name.
@@ -640,7 +640,7 @@ class Catalog(object):
         denied, values = self._resolve_skipped(user, {})
         if denied:
             return queryset.none()
-        predicate, _owned = self.authorization_grant(
+        predicate, _owned = self.matching_q(
             queryset, user, concrete, label, (code,), binding,
             api='permitted', skipped=values,
         )
@@ -649,18 +649,18 @@ class Catalog(object):
         )
 
 
-class PreparedInquiry(object):
-    def __init__(self, model, result=_NO_PRESET, qs=None, granted_q=_NO_PRESET):
+class PreparedCheck(object):
+    def __init__(self, model, result=_NO_PRESET, qs=None, permission_q=_NO_PRESET):
         self.model = model
         self.result = result
         self.qs = qs
-        self.granted_q = granted_q
+        self.permission_q = permission_q
 
     def execute(self):
         if self.result is not _NO_PRESET:
             return self.result
-        if self.granted_q is not _NO_PRESET:
-            return all_rows_hold(self.qs, self.granted_q)
+        if self.permission_q is not _NO_PRESET:
+            return all_rows_hold(self.qs, self.permission_q)
         return bool(self.qs.exists())
 
 
@@ -728,7 +728,7 @@ def _selected_filter_trees(catalog, model, names):
     """Trees for every selected name. Missing names are an empty tuple.
 
     The caller has already rejected a missing name. An empty result
-    means this inquiry selected nothing the walk can read.
+    means this check selected nothing the walk can read.
     """
     trees = []
     for name in names:
@@ -815,7 +815,7 @@ def assert_same_database(alias, models):
         chosen = router.db_for_read(concrete)
         if chosen is not None and chosen != alias:
             raise TrustsConfigurationError(
-                'Reverse permission inquiry cannot join %s on database %r; '
+                'Reverse permission query cannot join %s on database %r; '
                 'the router selected %r. Cross-database authorization is '
                 'not one SQL statement.'
                 % (concrete._meta.label, alias, chosen)
@@ -826,7 +826,7 @@ def filter_catalogs(catalogs, queryset, user, *, ask, skip_flags,
                     require_user=True, extra_q=None, user_model=None):
     """OR each listed catalog's permitted predicate and bind ``user_model``.
 
-    A catalog that rejects the inquiry contributes nothing. When every
+    A catalog that rejects the check contributes nothing. When every
     catalog rejects it, the result is empty.
     """
     combined = None

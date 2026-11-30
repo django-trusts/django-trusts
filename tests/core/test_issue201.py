@@ -2,10 +2,10 @@
 
 Public ``permission_required`` declaration, readiness/preflight, and
 supported-path bounds only. Does not restore legacy request decorators,
-patch ``granted`` / ``_authorization_grant_q`` / compiler internals, or
+patch ``permission_q`` / ``matching_q`` / compiler internals, or
 assert private registry/IR shape.
 
-``granted_q is None`` after a complete auth-Permission preflight is
+``permission_q is None`` after a complete auth-Permission preflight is
 deferred: ``PlanQueryCompiler.complete_exists`` and
 ``_plan_is_auth_permission`` share the records gate, so that 403/404
 split is not produced by a documented public configuration without a

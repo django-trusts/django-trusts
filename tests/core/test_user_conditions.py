@@ -21,7 +21,7 @@ from trusts.plan.rewrites import bind_once
 from tests.support import scoped_permitted_content as filter_by_permitted_content
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 from trusts.decorators import permission_required
 from trusts.models import PermittedQuerySet, PermittedUsersManagerMixin
 urlpatterns = [path('admin/', admin.site.urls)]
@@ -288,7 +288,7 @@ class UserOverrideTest(TransactionTestCase):
             handle = registry
 
             def holds(user):
-                predicate = granted(built_catalog(handle), note, user, read)
+                predicate = permission_q(built_catalog(handle), note, user, read)
                 if predicate is None:
                     return False
                 return bind_once(Note.objects.filter(pk=note.pk).filter(predicate), user_model=get_user_model()).exists()
@@ -370,16 +370,16 @@ class UserConditionTargetTest(TransactionTestCase):
 
             def holds(handle, user, **skip):
                 from trusts.plan.relations import user_skip_params
-                inquiry = user_skip_params(user, skip, subjects=built_registries((handle,)))
-                predicate = granted(built_catalog(handle), note, user, read, skipped=inquiry.values)
+                check = user_skip_params(user, skip, subjects=built_registries((handle,)))
+                predicate = permission_q(built_catalog(handle), note, user, read, skipped=check.values)
                 if predicate is None:
                     return False
                 return bind_once(TargetNote.objects.filter(pk=note.pk).filter(predicate), user_model=get_user_model()).exists()
 
             def sql_for(handle, user, **skip):
                 from trusts.plan.relations import user_skip_params
-                inquiry = user_skip_params(user, skip, subjects=built_registries((handle,)))
-                predicate = granted(built_catalog(handle), note, user, read, skipped=inquiry.values)
+                check = user_skip_params(user, skip, subjects=built_registries((handle,)))
+                predicate = permission_q(built_catalog(handle), note, user, read, skipped=check.values)
                 return bind_once(TargetNote.objects.filter(pk=note.pk).filter(predicate), user_model=get_user_model()).query.sql_with_params()[0]
             staff_delegate = User.objects.create_user('tgt-staff-del', password='x')
             staff_delegate.is_staff = True
@@ -767,9 +767,9 @@ class SkipKeywordNameTest(TestCase):
         opened.set_user_override('is_active', lambda u: u.is_superuser)
         self.assertEqual(opened.compile().user_override.name, 'is_active')
 
-class SkipKeywordInquiryTest(KernelHostRequiredMixin, TestCase):
+class SkipKeywordCheckTest(KernelHostRequiredMixin, TestCase):
 
-    def test_unknown_skip_keyword_on_inquiry_apis(self):
+    def test_unknown_skip_keyword_on_check_apis(self):
         from django.contrib.auth.models import Permission as AuthPermission
         User = get_user_model()
         alice = User.objects.create_user('skip-inquiry', password='x')
@@ -785,7 +785,7 @@ class SkipKeywordInquiryTest(KernelHostRequiredMixin, TestCase):
         self.assertFalse(backend.has_perm(AnonymousUser(), 'myapp.change_document', document, skip_nope=True))
 
 class StaffSurfaceTest(KernelHostRequiredMixin, TestCase):
-    """A custom staff condition is enforced and skippable on each inquiry."""
+    """A custom staff condition is enforced and skippable on each check."""
 
     def setUp(self):
         from django.apps import apps
@@ -1010,8 +1010,8 @@ def _install_document_registry(*, override):
     saved_catalog = _seal_document_factory(registry)
     return (config, original, sentinel, registry, saved_catalog)
 
-def _inquiry_flags(backend, handle, user, doc, change, perm, **flags):
-    """Trusts-owned inquiry results for one checked user.
+def _check_flags(backend, handle, user, doc, change, perm, **flags):
+    """Trusts-owned check results for one checked user.
 
     Native ``user.has_perm`` is not one of these results.
     """
@@ -1037,7 +1037,7 @@ class SuperuserSurfaceTest(KernelHostRequiredMixin, TestCase):
         DocumentGrant.objects.create(document=self.doc, user=self.peer, permission=self.change)
 
     def _expect(self, handle, user, allowed, **flags):
-        flags_out = _inquiry_flags(DocumentBackend(), handle, user, self.doc, self.change, self.perm, **flags)
+        flags_out = _check_flags(DocumentBackend(), handle, user, self.doc, self.change, self.perm, **flags)
         self.assertEqual(set(flags_out.values()), {allowed})
 
     def test_without_override_superuser_is_an_ordinary_principal(self):
@@ -1359,7 +1359,7 @@ class UserModelWithoutIsActiveColumnTest(TransactionTestCase):
         finally:
             self._drop(user_model, note_model, grant_model, link_model)
 
-    def test_without_an_is_active_condition_inquiries_still_match(self):
+    def test_without_an_is_active_condition_checks_still_match(self):
         """Forward, reverse, and sponsor checks run with no activity column.
 
         The registry never sets an ``is_active`` condition, and this model
@@ -1390,12 +1390,12 @@ class UserModelWithoutIsActiveColumnTest(TransactionTestCase):
             self.assertNotIn('is_active', forward_sql)
             registry.path = 'columnless'
             handle = registry
-            predicate = granted(built_catalog(handle), note, delegate, permission)
+            predicate = permission_q(built_catalog(handle), note, delegate, permission)
             self.assertIsNotNone(predicate)
             matched = bind_once(note_model.objects.filter(pk=note.pk).filter(predicate), user_model=get_user_model())
             self.assertTrue(matched.exists())
             self.assertNotIn('is_active', matched.query.sql_with_params()[0])
-            denied = granted(built_catalog(handle), note, outsider, permission)
+            denied = permission_q(built_catalog(handle), note, outsider, permission)
             if denied is not None:
                 self.assertFalse(bind_once(note_model.objects.filter(pk=note.pk).filter(denied), user_model=get_user_model()).exists())
             catalog = built_catalog(handle)

@@ -25,7 +25,7 @@ from tests.kernel_host.apps import HOST_BACKEND
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.models import Document, DocumentGrant
 
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 import tests as tests_module
 HOST = HOST_BACKEND
 DOCUMENT = DOCUMENT_BACKEND
@@ -159,7 +159,7 @@ class CompilerProtocolTest(KernelHostRequiredMixin, _LiveRegistryRestoreMixin, S
         handle = registry
         _contribute_document(handle)
         with self.assertRaises(RuntimeError) as ctx:
-            granted(built_catalog(handle), Document, User(), Permission(), kind='complete')
+            permission_q(built_catalog(handle), Document, User(), Permission(), kind='complete')
         self.assertIn('compiler exploded', str(ctx.exception))
 
 class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
@@ -201,7 +201,7 @@ class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
         extra = isolated
         qs = Document.objects.all()
         parts = [
-            granted(registry, qs, self.alice, self.change, kind='complete')
+            permission_q(registry, qs, self.alice, self.change, kind='complete')
             for registry in (self.host, self.document, built_catalog(extra))
         ]
         pred = None
@@ -237,8 +237,8 @@ class CompilerIsolationTest(KernelHostRequiredMixin, TestCase):
         handle = registry
         _contribute_document(handle)
         with self.assertRaises(RuntimeError) as ctx:
-            granted(configured_catalog(HOST), Document, User(), Permission(), kind='complete')
-            granted(built_catalog(handle), Document, User(), Permission(), kind='complete')
+            permission_q(configured_catalog(HOST), Document, User(), Permission(), kind='complete')
+            permission_q(built_catalog(handle), Document, User(), Permission(), kind='complete')
         self.assertIn('compiler exploded', str(ctx.exception))
 
     def test_mixin_only_alone_does_not_inherit_document_plan(self):

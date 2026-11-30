@@ -1,8 +1,8 @@
 # Migrating from django-trusts 1.0 to 1.1
 
 This guide records only changes from a released version that require
-applications to change their code, settings, or data when they upgrade. A
-surface that was previously refused and is now supported does not need an
+applications to change their code, settings, or data when they upgrade. An
+API that was previously refused and is now supported does not need an
 entry, because no application could have depended on it. It is not a
 development log. New features and changes that require no application action
 belong in [What's new](whats-new.md); development history belongs in
@@ -42,7 +42,7 @@ handled and test the permissions they should grant after upgrading. See
 `PermissionConditionError` is now the only condition error, and it is a
 `TrustsConfigurationError`. `register(condition=...)`, named filters, and
 user rules raise it for every unsupported operator, unsupported node, and
-missing field. The messages name the surface, for example
+missing field. The messages name the API, for example
 "'|' is not supported in a relation condition."
 Named filters use the [supported lambda expressions](index.rst#supported-lambda-expressions).
 
@@ -90,7 +90,7 @@ Migration-bot checklist:
 ## Test-only names removed
 
 These names were importable and unused by the authorization runtime.
-Use the public inquiry methods instead.
+Use the public check methods instead.
 
 | | Old | New |
 | --- | --- | --- |
@@ -353,7 +353,7 @@ Migration-bot checklist:
 
 | | Old | New |
 | --- | --- | --- |
-| `trusts.utils.get_short_model_name` | Existed on the historical/pre-1.0 surface | schema-neutral django-trusts does not provide it |
+| `trusts.utils.get_short_model_name` | Existed on the historical/pre-1.0 API | schema-neutral django-trusts does not provide it |
 
 0.x applications must follow [django-trusts-zero's migration guide](https://github.com/django-trusts/django-trusts-zero/blob/dev/migrates.md); django-trusts offers no replacement recipe. Detailed Old-behavior, replacement, and casing guidance are on [django-trusts-zero#39](https://github.com/django-trusts/django-trusts-zero/pull/39).
 
@@ -440,11 +440,11 @@ Migration-bot checklist:
 - custom manager definitions
 - application-owned `authorized(` methods
 
-## Permission inquiry from content to users (#255)
+## Permission check from content to users (#255)
 
 | | Old | New |
 | --- | --- | --- |
-| Users who hold one permission on one content object | No public inquiry for users from content | `content.get_permitted_users(perm)` from `PermittedUsersMixin`. Optionally `User.objects.permitted(content, perm)` from `PermittedUsersManagerMixin` on the application's existing user manager |
+| Users who hold one permission on one content object | No public check for users from content | `content.get_permitted_users(perm)` from `PermittedUsersMixin`. Optionally `User.objects.permitted(content, perm)` from `PermittedUsersManagerMixin` on the application's existing user manager |
 
 No mandatory consumer change to adopt this adapter. Stock `auth.User` does not
 grow the manager method, and a content manager still returns content rows.

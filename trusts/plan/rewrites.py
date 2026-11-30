@@ -1,7 +1,7 @@
-"""Turn one plain policy queryset into a bound-once statement.
+"""Turn one plain registered-rules queryset into a bound-once statement.
 
-Policy code builds ordinary querysets (``filter``, ``Q``, ``Exists``,
-``OuterRef``). ``bind_once`` is the only pass that folds inquiry values
+Registered rules build ordinary querysets (``filter``, ``Q``, ``Exists``,
+``OuterRef``). ``bind_once`` is the only pass that folds check values
 onto one ``trusts_bind`` row. That queryset is what runs and what the
 lockfile records.
 
@@ -1241,7 +1241,7 @@ def _role_first(columns):
 
 
 class CallInput(Value):
-    """One inquiry value that still compiles as a single ``%s``.
+    """One check value that still compiles as a single ``%s``.
 
     ``bind`` is the lockfile name (``permission.codename``). ``as_sql``
     emits that value as one placeholder, the same text a plain constant

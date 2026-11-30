@@ -96,7 +96,7 @@ def permission_required(model, permission, conditions=(), backend=None,
 
     An active superuser is allowed only when a registered user override
     passes, or when an ordinary grant does. ``skip_<name>`` keywords
-    are forwarded to that same inquiry. ``skip_<override>`` turns off
+    are forwarded to that same check. ``skip_<override>`` turns off
     the override parameter and leaves ordinary grants in place.
 
     ``PermittedQuerySet.permitted`` uses the same permission codec. It

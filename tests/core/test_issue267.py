@@ -8,7 +8,7 @@ content identity. It does not read the codename. Any other permission
 terminal, including a custom model with a ``content_type`` foreign key,
 keeps primary-key identity. ``user.has_perm`` is tested with permission
 strings. Permission instances are tested on the registry, ``.permitted()``,
-and reverse inquiries.
+and reverse checks.
 """
 import yaml
 from contextlib import contextmanager

@@ -1,6 +1,6 @@
-"""Inactive users on Trusts inquiries (#284).
+"""Inactive users on Trusts checks (#284).
 
-Default Trusts inquiries deny a user whose ``is_active`` is false.
+Default Trusts checks deny a user whose ``is_active`` is false.
 ``skip_is_active=True`` skips only that built-in check. Anonymous and
 unauthenticated users stay denied when it is true. Superuser shortcuts
 and explicit conditions stay in place.
@@ -37,7 +37,7 @@ def _pks(queryset):
     return set(queryset.values_list('pk', flat=True))
 
 
-class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
+class InactiveCheckLiveTest(KernelHostRequiredMixin, TestCase):
 
     def setUp(self):
         super().setUp()
@@ -141,7 +141,7 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
             self.assertFalse(self.backend.has_perm(self.alice, PERM, self.open_doc, skip_is_active='yes'))
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
-class InactiveRegistryInquiryTest(TransactionTestCase):
+class InactiveRegistryCheckTest(TransactionTestCase):
 
     def test_registry_and_scopes_deny_inactive_users_and_keep_schemaless_holders(self):
         User = get_user_model()
@@ -385,7 +385,7 @@ class _AcceptanceBackend(TrustModelBackendMixin, ModelBackend):
     """Installed only for the acceptance class below."""
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
-class DelegationAcceptanceInquiryTest(TransactionTestCase):
+class DelegationAcceptanceCheckTest(TransactionTestCase):
     """Permanent checks for delegation, expiry, and an explicit active filter.
 
     ``active_only`` is ``lambda user, permission, content: user.is_active == True``.
@@ -394,7 +394,7 @@ class DelegationAcceptanceInquiryTest(TransactionTestCase):
     ``allowed_permissions.contains(permission)``. ``filter_by_permitted_content``
     follows the ordinary cabinet grant and a one-level delegation of that grant.
     ``has_perm`` and ``get_permitted_users`` follow the same relationship.
-    A named filter applies to those two inquiries. ``filter_by_permitted_content``
+    A named filter applies to those two checks. ``filter_by_permitted_content``
     receives the permission instance, so it follows the unfiltered grant.
     """
 

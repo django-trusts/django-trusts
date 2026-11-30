@@ -129,7 +129,7 @@ class ModelIdentity(object):
     """Durable saved-instance constant: ``(app_label, model_name, pk)``.
 
     Stored instead of a live model instance so later mutation or
-    ``refresh_from_db()`` cannot change policy.
+    ``refresh_from_db()`` cannot change the registered rules.
     """
 
     __slots__ = ('app_label', 'model_name', 'pk')
@@ -845,9 +845,9 @@ def _validate_node(node, model, user_model):
                     user_model, node.path, ref_kind='principal',
                 )
         elif node.root == 'permission':
-            # A string inquiry only has the permission, its app label, and
+            # A string check only has the permission, its app label, and
             # its codename. ``name`` and a longer path fail later on some
-            # inquiries and succeed on others, so registration rejects them.
+            # checks and succeed on others, so registration rejects them.
             if node.path not in ((), ('app_label',), ('codename',)):
                 raise PermissionConditionError(
                     'Permission references cannot traverse attributes in V1.'

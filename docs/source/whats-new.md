@@ -17,14 +17,14 @@ log.
   [user guide](index.rst#supported-lambda-expressions) and [#367].
 
 - **User conditions and overrides.** `set_user_condition()` and
-  `set_user_override()` add named user checks to Trusts inquiries. Skip one
+  `set_user_override()` add named user checks to Trusts checks. Skip one
   with `skip_<name>=True`. Rules use user model fields; Python properties raise
   at registration. See the
   [user guide](index.rst#user-conditions-and-overrides) and
   [migration record](migrates.md#superuser-bypass-273).
 
 - **Bounded `along=` reachability.** Object, queryset, users-from-content,
-  lockfile output, and delegation inquiries support bounded `along=` on the
+  lockfile output, and delegation checks support bounded `along=` on the
   documented databases. See the [user guide](index.rst) and [#286].
 
 - **Bounded user walks.** `via=` reaches users through a relationship.
@@ -46,7 +46,7 @@ log.
   application queryset before pagination. See the
   [user guide](index.rst) and [#271].
 
-- **Permission inquiry from content to users.**
+- **Permission check from content to users.**
   `content.get_permitted_users(permission)` and the optional
   `User.objects.permitted(content, permission)` adapter return the users
   permitted on one object. See the

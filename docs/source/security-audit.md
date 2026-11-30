@@ -9,10 +9,10 @@ substitute for reviewing the application, its data, or its deployment.
 django-trusts answers object-permission questions from explicitly registered
 paths over persisted relational facts. Registration uses a small set of closed,
 typed declarations that are normalized and validated during application setup.
-The same normalized policy supports object checks, permitted querysets,
+The same registered rules support object checks, permitted querysets,
 permission enumeration, and view guards.
 
-This makes the supported policy surface inspectable; it does not make an
+This makes the supported permission-rule API inspectable; it does not make an
 application secure by itself. The application still owns authentication,
 models, constraints, write paths, migrations, workflows, deployment settings,
 and every authentication backend installed beside django-trusts.
@@ -33,7 +33,7 @@ django-trusts supplies no Django application or concrete permission schema. Do n
 `"trusts"` to `INSTALLED_APPS`. Install the application or package that owns
 the concrete Trusts implementation instead.
 
-A small dependency surface reduces supply-chain exposure, but dependency count
+A small dependency path reduces supply-chain exposure, but dependency count
 is not a security proof. Review dependency constraints and artifacts as
 part of each release.
 
@@ -58,7 +58,7 @@ The registration APIs define permission sources and restrictions:
 
 | API | Meaning | Can grant independently? |
 | --- | --- | --- |
-| `register(...)` | Register an ordinary grant or a delegated relationship and its protected content | Yes, when the registered policy matches |
+| `register(...)` | Register an ordinary grant or a delegated relationship and its protected content | Yes, when the registered rules match |
 | `add_named_filter(...)` | Bind a model-scoped name to a registration-time condition | No |
 | `registry.set_user_condition(..., on="*")` | Require a named user condition on the users named by `on=` unless skipped | No |
 | `registry.set_user_override(..., on="user")` | Register an optional alternative to ordinary grants for the checked user only | Yes, subject to required user conditions |
@@ -69,7 +69,7 @@ User conditions and overrides must use database fields; properties such as `is_a
 raise at registration. Registration closes when the registry freezes.
 
 Set user conditions and overrides before any ordinary or delegated registration; later calls raise without changing the registry.
-Names must be unique Python identifiers and must not conflict with inquiry
+Names must be unique Python identifiers and must not conflict with check
 parameters. Skip values must be booleans. Replacing the override also replaces
 its skip name.
 
@@ -159,7 +159,7 @@ is denied even for a user the override would permit. An override cannot turn a
 permission for another content type into a permitted result or bypass content identity
 and candidate-existence checks, including those enforced in SQL.
 
-For a valid inquiry by actor `u`, content `c`, and permission `p`,
+For a valid check by actor `u`, content `c`, and permission `p`,
 the projections compile this authorization shape:
 
 ```text
@@ -213,12 +213,12 @@ Audit the following boundaries:
 - relationship scope can narrow the sponsor ceiling but cannot manufacture a
   permission the ordinary sponsor-grant query does not provide;
 - delegate and sponsor eligibility must be enforced in the same query branch,
-  without loading the sponsor or issuing a second authorization inquiry;
+  without loading the sponsor or issuing a second authorization check;
 - the actor's independent ordinary grant remains a separate OR branch;
 - tenant, organization, approval, revocation, and expiry data require
   authorized write paths and database constraints; and
-- object checks, permitted querysets, enumeration, inquiry for users from content, and policy
-  SQL must agree and remain one queryset statement per inquiry.
+- object checks, permitted querysets, enumeration, the users-from-content query, and registered-rule
+  SQL must agree and remain one queryset statement per check.
 
 A delegated registration may use the same bounded `along=` grammar as an
 ordinary registration. Its relationship walk and the sponsor-authority
@@ -226,11 +226,11 @@ condition must authorize the same object. Each ordinary sponsor grant's
 effective bounded reach participates in the ceiling. A delegation cannot
 sponsor another delegation.
 
-Delegation remains inside the registered declarative policy and its correlated
+Delegation remains inside the registered declarative rules and their correlated
 ordinary sponsor-grant query. An application-level nested call to
-`sponsor.has_perm()` falls outside that audited policy surface: it can import
+`sponsor.has_perm()` falls outside that audited permission-rule API: it can import
 Django's superuser and authentication backend checks, separate the relationship row from its authority
-condition, and disagree with queryset, users-from-content inquiry, or lockfile behavior.
+condition, and disagree with queryset, users-from-content query, or lockfile behavior.
 
 A terminal many-to-many user membership is supported where validated. Review
 the resolved comparison identity, duplicate-row behavior, and whether
@@ -271,13 +271,13 @@ The supported projections consume the same normalized registration:
 | View guard | `permission_required(Model, code, conditions)` | Fixed `pk` URL binding and relationship-family Trusts-only authorization |
 
 `.permitted(user, permission, conditions=(), *, extra_q=None)` is the
-content-list inquiry. A string or saved `auth.Permission` selects named
+content-list query. A string or saved `auth.Permission` selects named
 conditions. A saved application-owned terminal matches by primary key.
-`extra_q` is an optional `Q` ANDed in the same statement. The inquiry uses
+`extra_q` is an optional `Q` ANDed in the same statement. The check uses
 the shared user checks.
 
 Fixed-query behavior is intentional: registration-time structure and
-parameterized runtime bindings keep the authorization surface closed and
+parameterized runtime bindings keep the permission-check API closed and
 inspectable. It is not proof that application data, neighboring backends, or
 deployment choices are trustworthy. Review the actual generated query whenever
 a registration shape, Django version, database backend, or compiler changes.
@@ -285,15 +285,15 @@ a registration shape, Django version, database backend, or compiler changes.
 ## User conditions and overrides
 
 The [setup guide](index.rst#user-conditions-and-overrides) explains
-registration, replacement, removal, and per-inquiry skip options.
+registration, replacement, removal, and per-check skip options.
 
 ### Django auth's checks before calling backends
 
 Django's `PermissionsMixin.has_perm()` allows an active superuser before
 consulting authentication backends. Trusts does not change that shortcut.
-Trusts inquiries and lockfile do not permit a superuser implicitly, including
+Trusts checks and lockfile do not permit a superuser implicitly, including
 `permission_required`. Django's stock `has_perm()` and permission-enumeration
-methods do not forward Trusts-specific skip keywords; use a Trusts inquiry API
+methods do not forward Trusts-specific skip keywords; use a Trusts check API
 when a skip is needed.
 
 An application can opt out of Django's shortcut in its custom user model by
@@ -313,7 +313,7 @@ registry.set_user_override(
 
 `skip_is_active` does not skip the activity check inside this override.
 To inspect only ordinary
-grants, use a Trusts inquiry with `skip_superuser=True`. That keyword is valid
+grants, use a Trusts check with `skip_superuser=True`. That keyword is valid
 only while `superuser` names the current override. Pass
 `set_user_override("superuser", None)` to remove it; any other name raises.
 
@@ -400,7 +400,7 @@ combination of permission and filter names.
 
 ### Runtime callbacks are unsupported
 
-Arbitrary runtime permission callbacks are not part of the public surface. They
+Arbitrary runtime permission callbacks are not part of the public API. They
 are outside the supported object/queryset parity, startup-validation,
 query-inspection, and fixed-query model.
 
@@ -432,19 +432,19 @@ bounded reachability. Audit:
 - the supported database renderer; and
 - agreement among object, queryset, enumeration, and users-from-content projections.
 
-The inquiry for users from content derives walk-site identities from the bound content and
+The check for users from content derives walk-site identities from the bound content and
 traverses the inverse graph without the outer candidate user. Eligible grants
 and users join that walk outside the CTE. The users-from-content branch carries the same
 terminal condition and user checks; the condition must not move onto
 intermediate walk nodes. Compare returned users with forward object
 checks for the same content and permission. If the walk cannot be rendered
-exactly, inquiry raises before SQL rather than returning a broader user set.
+exactly, check raises before SQL rather than returning a broader user set.
 The lockfile output does the same for that statement, so output that would omit
 or simplify the query for users from content is not emitted. Audit the declared
 walk, bound, generated recursive SQL, and returned-user parity together.
 
 For a conditional path, verify that a step continues only when the
-condition is True. Check forward and reverse inquiries, including each
+condition is True. Check forward and reverse checks, including each
 delegation and sponsor walk, for agreement. An independent valid grant
 can still apply.
 
@@ -458,7 +458,7 @@ For time-dependent conditions, audit the
 
 `via=` replaces equality at one user, delegate, or sponsor walk-site with
 bounded reachability. Audit the same points as a content walk: direction,
-bound, cycles, identity, renderer, and agreement across inquiries. User
+bound, cycles, identity, renderer, and agreement across checks. User
 conditions apply to every user the walk reaches.
 
 ## Fail-closed principle
@@ -502,13 +502,13 @@ including a custom model that has a `content_type` foreign key.
 `has_perm`, `.permitted()`, `get_permitted_users`, and
 `permission_required` bind the codename to the protected model's content
 type. `trusts.E008` is removed. Each
-inquiry asks each backend; a backend that does not own the names
+check asks each backend; a backend that does not own the names
 contributes nothing. A runtime `.permitted()` call returns an empty
 queryset. `permission_required` is 403 or 404. There is no system
 check for those decorator names.
 
 The [Django backend boundary](#django-auths-checks-before-calling-backends)
-still applies to native `user.has_perm()`. Trusts-owned inquiries use the
+still applies to native `user.has_perm()`. Trusts-owned checks use the
 registered user conditions and overrides; they do not install a superuser override implicitly.
 
 Where practical, configuration failures should surface during startup or system
@@ -582,7 +582,7 @@ security assessments.
 
 Run the supported test matrix, warning-fatal documentation build,
 package/fresh-install checks, Django system checks, and companion tests required
-by the changed surface. API changes require review of their migration
+by the changed API. API changes require review of their migration
 impact. Compatibility instructions for 0.x belong in
 `django-trusts-zero`.
 
@@ -590,12 +590,12 @@ For every material implementation or documentation change, reviewers should
 answer:
 
 1. Which statement in this guide does the change implement or preserve?
-2. Does the change expand the grant-producing surface?
+2. Does the change expand the grant-producing path?
 3. Do object, queryset, enumeration, and guard projections still agree?
 4. Does the change introduce registration-time database access or partial mutation?
 5. Is the final authorization query still within its tested statement bound?
 6. Did any unsupported database, callback, private registry, or private IR
-   surface become reachable?
+   path become reachable?
 7. If a lockfile is in play, does the lockfile diff show only the
    changes you meant to make?
 8. If the implementation disagrees with this guide, is the code wrong, is the

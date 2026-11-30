@@ -31,7 +31,7 @@ from trusts.compile.graph import Along
 from trusts.plan.recursions import GrantReach
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 CONCRETE = 'tests.kernel_host.backends.HostTrustModelBackend'
 
 @contextmanager
@@ -353,14 +353,14 @@ class _AlongProjectionMixin(object):
             self.assertEqual(list(qs), expected)
         with self.assertNumQueries(1):
             list(sliced)
-        granted_qs = Model.objects.filter(pk__in=[row.pk for row in granted_rows])
+        permission_qs = Model.objects.filter(pk__in=[row.pk for row in granted_rows])
         mixed_qs = Model.objects.order_by('pk')
         with self.assertNumQueries(1):
-            self.assertTrue(all_match(built_catalog(handle), granted_qs, self.alice, self.read))
+            self.assertTrue(all_match(built_catalog(handle), permission_qs, self.alice, self.read))
         with self.assertNumQueries(1):
             self.assertFalse(all_match(built_catalog(handle), mixed_qs, self.alice, self.read))
         with self.assertNumQueries(1):
-            self.assertEqual(_pks(built_catalog(handle).permissions_for(self.alice, granted_qs)), {self.read.pk})
+            self.assertEqual(_pks(built_catalog(handle).permissions_for(self.alice, permission_qs)), {self.read.pk})
         with self.assertNumQueries(1):
             self.assertEqual(list(built_catalog(handle).permissions_for(self.alice, mixed_qs)), [])
 
@@ -733,7 +733,7 @@ class AlongShapeAndGraphTest(_AlongProjectionMixin, TransactionTestCase):
         handles = (_direct_handle(rec_reg, 'tests.along.a'), _direct_handle(dir_reg, 'tests.along.b'))
         with self.assertNumQueries(1):
             left, right = built_registries(handles)
-            combined = granted(left, self.Node.objects.all(), self.alice, self.read) | granted(right, self.Node.objects.all(), self.alice, self.read)
+            combined = permission_q(left, self.Node.objects.all(), self.alice, self.read) | permission_q(right, self.Node.objects.all(), self.alice, self.read)
             self.assertEqual(_pks(self.Node.objects.filter(combined).distinct()), {granted_node.pk, child.pk, direct.pk})
 
     def test_non_recursive_sql_and_results_unchanged(self):

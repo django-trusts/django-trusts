@@ -1,4 +1,4 @@
-"""Reverse permission inquiry (#255).
+"""Reverse permission query (#255).
 
 One saved content object and one permission. ``Catalog.permitted_users``
 and both public adapters return the same rows as ``user.has_perm`` for
@@ -180,7 +180,7 @@ def _assert_agrees(test, content, perm, candidates):
 def _seal_document_factory(factory):
     """Install ``factory`` on every mixin config.
 
-    Reverse inquiry reads the catalog of the app that contains the
+    Reverse query reads the catalog of the app that contains the
     model. These models live in the tests app, while ``has_perm`` reads
     the backend's app. One catalog on every config keeps them the same.
     """
@@ -510,7 +510,7 @@ class Issue255LiveDocumentTest(KernelHostRequiredMixin, TestCase):
         self.assertIn(self.alice.pk, found)
 
     def test_inactive_grant_backend_is_not_removed_by_a_core_is_active_filter(self):
-        """Reverse inquiry reads the document catalog only.
+        """Reverse query reads the document catalog only.
 
         A side backend's predicate is not called and cannot add a user.
         The inactive Trusts grant stays out unless ``skip_is_active=True``.

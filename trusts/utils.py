@@ -6,10 +6,10 @@ from trusts.errors import TrustsConfigurationError
 
 
 def trusts_bind_once():
-    """Whether statements bind each distinct inquiry value once.
+    """Whether statements bind each distinct check value once.
 
     Missing ``TRUSTS_SQL_BIND_ONCE`` means on. ``False`` leaves the queryset
-    exactly as policy code built it.
+    exactly as the registered rules built it.
     """
     return bool(getattr(settings, 'TRUSTS_SQL_BIND_ONCE', True))
 

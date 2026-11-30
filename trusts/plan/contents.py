@@ -1,6 +1,6 @@
 """Content grants and the permitted-content compiler.
 
-``granted`` is defined here. The permitted-content queryset compiler
+``permission_q`` is defined here. The permitted-content queryset compiler
 is private; the public filter lives in ``trusts.decorators``.
 """
 
@@ -285,20 +285,42 @@ def _apply_checked_user(grant, plan, user, values, permission, content_identity,
     ).predicate
 
 
-def _compile_granted(catalog, candidates, user, permission, *, kind='complete',
+def permission_q(catalog, candidates, user, permission, *, kind='complete',
+            permission_model=None, skipped=()):
+    """This relationship-family catalog's complete (or group) predicate.
+
+    A valid compiler returning ``None`` is inapplicable. A user that is
+    not a model instance returns ``None``. Compiler exceptions for a
+    real check propagate. An empty result is ``None``. A catalog whose
+    family is not relationship returns ``None``.
+
+    ``permission`` may be a permission instance or an unevaluated lookup
+    (``Subquery`` / ``OuterRef``). Expressions are not passed to
+    ``plan_for``; the plan is selected by content and user terminals.
+    """
+    if catalog.family != 'relationship' or not isinstance(user, Model):
+        return None
+    return _compile_permission_q(
+        catalog, candidates, user, permission, kind=kind,
+        permission_model=permission_model,
+        skipped=skipped,
+    )
+
+
+def _compile_permission_q(catalog, candidates, user, permission, *, kind='complete',
                      permission_model=None, skipped=()):
     """Ordinary predicate and one-level delegated predicate for ``catalog``.
 
     A delegation's sponsor rows are this catalog's ordinary records.
     """
     with via_scope(catalog, skipped):
-        return _compile_granted_body(
+        return _compile_permission_q_body(
             catalog, candidates, user, permission, kind=kind,
             permission_model=permission_model, skipped=skipped,
         )
 
 
-def _compile_granted_body(catalog, candidates, user, permission, *, kind,
+def _compile_permission_q_body(catalog, candidates, user, permission, *, kind,
                           permission_model, skipped):
     if permission_model is None and isinstance(permission, Model):
         permission_model = permission._meta.concrete_model
@@ -322,28 +344,6 @@ def _compile_granted_body(catalog, candidates, user, permission, *, kind,
     return _apply_checked_user(
         _or_q(part, delegated), plan, user, skipped, permission,
         content_identity, permission_model, complete=(kind == 'complete'),
-    )
-
-
-def granted(catalog, candidates, user, permission, *, kind='complete',
-            permission_model=None, skipped=()):
-    """This relationship-family catalog's complete (or group) predicate.
-
-    A valid compiler returning ``None`` is inapplicable. A user that is
-    not a model instance returns ``None``. Compiler exceptions for a
-    real inquiry propagate. An empty result is ``None``. A catalog whose
-    family is not relationship returns ``None``.
-
-    ``permission`` may be a permission instance or an unevaluated lookup
-    (``Subquery`` / ``OuterRef``). Expressions are not passed to
-    ``plan_for``; the plan is selected by content and user terminals.
-    """
-    if catalog.family != 'relationship' or not isinstance(user, Model):
-        return None
-    return _compile_granted(
-        catalog, candidates, user, permission, kind=kind,
-        permission_model=permission_model,
-        skipped=skipped,
     )
 
 

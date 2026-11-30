@@ -476,22 +476,22 @@ class _TerminalProjectionMixin(object):
         self.assertIsInstance(qs, QuerySet)
         with self.assertNumQueries(1):
             self.assertEqual(list(qs), expected)
-        granted_qs = Model.objects.filter(pk__in=[granted.pk, sibling.pk])
+        permission_qs = Model.objects.filter(pk__in=[granted.pk, sibling.pk])
         mixed_qs = Model.objects.order_by('pk')
         with self.assertNumQueries(1):
             self.assertTrue(all_match(built_catalog(handle), granted, self.alice, self.read))
         with self.assertNumQueries(1):
-            self.assertTrue(all_match(built_catalog(handle), granted_qs, self.alice, self.read))
+            self.assertTrue(all_match(built_catalog(handle), permission_qs, self.alice, self.read))
         with self.assertNumQueries(1):
             self.assertFalse(all_match(built_catalog(handle), mixed_qs, self.alice, self.read))
-        group_only = built_catalog(handle).permissions_for(self.alice, granted_qs, kind='group')
+        group_only = built_catalog(handle).permissions_for(self.alice, permission_qs, kind='group')
         self.assertIsInstance(group_only, QuerySet)
         self.assertEqual(list(group_only), [])
         catalog = built_catalog(registry)
         with self.assertNumQueries(1):
             self.assertEqual(_pks(catalog.permissions_for(self.alice, granted)), {self.read.pk})
         with self.assertNumQueries(1):
-            self.assertEqual(_pks(catalog.permissions_for(self.alice, granted_qs)), {self.read.pk})
+            self.assertEqual(_pks(catalog.permissions_for(self.alice, permission_qs)), {self.read.pk})
         with self.assertNumQueries(1):
             self.assertEqual(list(catalog.permissions_for(self.alice, mixed_qs)), [])
 

@@ -242,7 +242,7 @@ class RegistryQuestionsTest(TransactionTestCase):
                 return question.name
         names = built.walk_questions(_Visitor())
         self.assertEqual(names[:-2], ('permitted', 'has_perm', 'get_all_permissions', 'get_permitted_users'))
-        self.assertEqual(names[-2:], ('named_filter', 'named_filter_grant'))
+        self.assertEqual(names[-2:], ('named_filter', 'named_filter_check'))
         named = seen[-2]
         self.assertEqual(named.name, 'named_filter')
         self.assertEqual(named.code, 'open')

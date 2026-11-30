@@ -518,7 +518,7 @@ class ViaRegistrationTest(SimpleTestCase):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class ViaWalkTest(TransactionTestCase):
-    """The six inquiries agree on one group walk."""
+    """The six checks agree on one group walk."""
 
     def setUp(self):
         super().setUp()
@@ -1013,7 +1013,7 @@ def _chain_models(table, job_name):
 
 
 class _AgreementMixin(object):
-    """Six inquiries, and ``authorized``, name the same jobs."""
+    """Six checks, and ``authorized``, name the same jobs."""
 
     def _held(self, handle, user):
         jobs = list(self.Job.objects.all())
@@ -2360,7 +2360,7 @@ class ViaHopFilterTest(TransactionTestCase):
     def test_permission_name_is_rejected_when_the_filter_is_stored(self):
         """``permission.name`` is not a V1 permission reference.
 
-        A string inquiry cannot read that column, so the filter is not
+        A string check cannot read that column, so the filter is not
         stored for a later query to reject.
         """
         self._activate()
@@ -3045,8 +3045,8 @@ class ViaForeignKeyTargetTest(TransactionTestCase):
             )
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
-class ViaInquiryParityTest(TransactionTestCase):
-    """The six inquiries agree on an ordinary group registration."""
+class ViaCheckParityTest(TransactionTestCase):
+    """The six checks agree on an ordinary group registration."""
 
     def setUp(self):
         super().setUp()
@@ -3161,7 +3161,7 @@ class ViaInquiryParityTest(TransactionTestCase):
             'permission_required': guarded,
         }
 
-    def test_six_inquiries_agree(self):
+    def test_six_checks_agree(self):
         expected = {'ada': True, 'ben': False, 'cy': False, 'dee': True}
         for name, allowed in expected.items():
             with self.subTest(user=name):
@@ -3182,7 +3182,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
 
     An office stored on the grant stays listed when the matching sheet
     hangs off a cabinet in another office. ``get_all_permissions``
-    still returns the codename: that inquiry does not take
+    still returns the codename: that check does not take
     ``conditions``.
     """
 
@@ -4063,7 +4063,7 @@ class SavedObjectPathTest(TransactionTestCase):
             ).values_list('pk', flat=True))
         return has, permitted, reached, desks
 
-    def test_saved_path_agrees_across_inquiries(self):
+    def test_saved_path_agrees_across_checks(self):
         desk_unit = (
             lambda user, permission, content: user.unit == content.desk.unit
         )
@@ -4118,7 +4118,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
 
     Grant and content primary keys do not match, and a decoy content
     row uses the first grant's primary key. Two grants reach one sheet.
-    Forward and inverse inquiries agree. ``get_all_permissions`` follows
+    Forward and inverse checks agree. ``get_all_permissions`` follows
     the unfiltered grant. ``get_group_permissions`` does not apply: the
     registration has no group terminal.
     """
@@ -4326,7 +4326,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
             'get_group_permissions': grouped,
         }
 
-    def test_candidate_content_id_agrees_across_inquiries(self):
+    def test_candidate_content_id_agrees_across_checks(self):
         cases = (
             ('char', lambda user, permission, content: (
                 user.home.region == content.dept.region
@@ -4381,7 +4381,7 @@ class SameCandidateRowTest(TransactionTestCase):
     overlay from the other. ``get_all_permissions`` and
     ``get_group_permissions`` do not take the named filter, so they
     are recorded separately and are not the expected value of the
-    filtered inquiries.
+    filtered checks.
     """
 
     def setUp(self):
@@ -4536,7 +4536,7 @@ class SameCandidateRowTest(TransactionTestCase):
         }
         self.assertEqual(set(filtered.values()), {allowed}, answers)
         self.assertEqual(answers['listed'], listed, answers)
-        # Unfiltered inquiries. Not an oracle for the named filter.
+        # Unfiltered checks. Not an oracle for the named filter.
         self.assertIs(answers['get_all_permissions'], True, answers)
         self.assertIs(answers['get_group_permissions'], False, answers)
 
@@ -4901,7 +4901,7 @@ class PrefixOccurrenceTest(TransactionTestCase):
             self.assertIs(guarded, True)
             # Named filters are not applied. The east doc is on the
             # content path, so the codename is present while the
-            # filtered inquiries are false. The grandchild is not on
+            # filtered checks are false. The grandchild is not on
             # the path.
             self.assertIs(unfiltered_west, True)
             self.assertIs(unfiltered_east, True)
@@ -4944,7 +4944,7 @@ def _assert_binds_once(test, call):
     return bound
 
 
-def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes):
+def _row_checks(handle, actor, obj, *, code, change, content_model, prefixes):
     """Filtered entry points for one object, and the prefix listing.
 
     The listing is one question about the prefix, not about this object.
@@ -5161,7 +5161,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                     with self.subTest(shape=name, case=case):
                         listed = None
                         for label, page in pages.items():
-                            got, listed = _row_inquiries(
+                            got, listed = _row_checks(
                                 handle, actor, page, code=code, change=change,
                                 content_model=Page, prefixes=Office.objects.all(),
                             )
@@ -5222,7 +5222,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                                 )),
                                 expect_sample,
                             )
-                            # Named filters are not part of these two inquiries.
+                            # Named filters are not part of these two checks.
                             # Bind_once on and off still have to agree.
                             _assert_binds_once(self, lambda: (
                                 code in actor.get_all_permissions(sample)
@@ -5338,7 +5338,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                         ('other', other, False),
                         ('parent', parent, False),
                     ):
-                        got, listed = _row_inquiries(
+                        got, listed = _row_checks(
                             handle, actor, node, code=code, change=change,
                             content_model=Node, prefixes=Node.objects.all(),
                         )
@@ -5511,7 +5511,7 @@ def _to_many_answers(ordinary_along, split=False, cross=False):
         }
         listed = None
         for label, page in pages.items():
-            got, listed = _row_inquiries(
+            got, listed = _row_checks(
                 handle, bea, page, code=code, change=change,
                 content_model=Page, prefixes=Drawer.objects.all(),
             )

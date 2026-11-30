@@ -25,7 +25,7 @@ from tests.support import scoped_permitted_content as filter_by_permitted_conten
 from trusts.plan.relations import PlanQueryCompiler, RelationPlan
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 from trusts.plan.aggregates import all_match, instance_match
 from trusts.models import PermittedManager
 from tests.support import listed_relationship
@@ -615,7 +615,7 @@ class MembershipGroupExistsTest(TransactionTestCase):
         self.assertEqual(plan.records[0].user_path, ('owner',))
         with self.assertNumQueries(0):
             self.assertIsNone(self.compiler.group_exists(plan, self.folder, self.owner, self.read))
-            self.assertIsNone(granted(built_catalog(handle), self.folder, self.owner, self.read, kind='group'))
+            self.assertIsNone(permission_q(built_catalog(handle), self.folder, self.owner, self.read, kind='group'))
         self.assertTrue(built_catalog(self.trustee).has_permission(self.owner, self.folder, self.read))
         with self.assertNumQueries(0):
             self.assertEqual(list(built_catalog(handle).permissions_for(self.owner, self.folder, kind='group')), [])

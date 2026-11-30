@@ -223,22 +223,22 @@ class TrustModelBackendMixin(object):
             accepts_permission=self.singular_permission_accepted,
         )
 
-    def complete_grant_q(self, subject, user, permission, *, skipped=()):
+    def complete_permission_q(self, subject, user, permission, *, skipped=()):
         """Permitted predicate for this backend's complete row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
-        return catalog.complete_grant_q(
+        return catalog.complete_permission_q(
             subject, user, permission, skipped=skipped)
 
-    def permitted_grant_q(self, subject, user, permission, *, skipped=(),
+    def permitted_permission_q(self, subject, user, permission, *, skipped=(),
                           conditions=(), binding=None, api=None):
         """Permitted predicate for a permitted-row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
         model = subject.model if isinstance(subject, QuerySet) else subject
-        predicate, _owned = catalog.authorization_grant(
+        predicate, _owned = catalog.matching_q(
             subject, user, model, permission, conditions, binding,
             api=api, skipped=skipped)
         return predicate
@@ -265,7 +265,7 @@ class TrustModelBackendMixin(object):
             return queryset.none()
         return filter_catalogs(
             ((self, catalog),), queryset, user,
-            ask=lambda item, skipped: item.permitted_grant_q(
+            ask=lambda item, skipped: item.permitted_permission_q(
                 queryset, user, permission, skipped=skipped,
                 conditions=conditions,
                 binding=codename_binding(
@@ -371,7 +371,7 @@ def compile_permitted_users(content, perm, *, user_queryset=None,
     registered the content contributes its own user predicate, including
     that catalog's override. ``skip_<name>`` is checked against that
     catalog. Predicates are OR'd and bound with ``AUTH_USER_MODEL``.
-    Unsaved content, a permission this inquiry cannot read, a
+    Unsaved content, a permission this check cannot read, a
     ``user_queryset`` that is not a ``QuerySet`` or whose model is not
     ``AUTH_USER_MODEL``, and a catalog whose registered user model is
     not that candidate all yield an empty queryset and do not raise.

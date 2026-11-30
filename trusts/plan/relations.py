@@ -81,7 +81,7 @@ def candidate_queryset(content):
 
 
 class SkipParams(object):
-    """Skip values for one inquiry, and the bound predicate when built."""
+    """Skip values for one check, and the bound predicate when built."""
 
     __slots__ = ('denied', 'values', 'predicate')
 
@@ -109,7 +109,7 @@ def user_skip_params(user, skip_flags, *, subjects=None, catalog=None,
 
     Anonymous, unauthenticated, and ``None`` are denied before SQL.
     An unknown ``skip_*`` is not consulted for that denial.
-    ``require_user=False`` is the reverse inquiry.
+    ``require_user=False`` is the reverse query.
     """
     selected = {}
     for key, value in skip_flags.items():
@@ -201,18 +201,18 @@ def bind_checked_user(subject, grant=None, *, rules=None, override=None,
                       catalog=None, subjects=None):
     """Validate ``skip_*``, deny before SQL, and bind one registration fragment.
 
-    ``skip_flags`` is a public inquiry. ``values`` means that inquiry
+    ``skip_flags`` is a public check. ``values`` means that check
     already ran. ``plan`` selects compiled fragments (``closed`` for the
     reverse row). ``with_override`` is false for a group check.
     """
     if skip_flags is not None:
-        inquiry = user_skip_params(
+        check = user_skip_params(
             subject, skip_flags, subjects=subjects, catalog=catalog,
             require_user=require_user,
         )
-        if inquiry.denied:
+        if check.denied:
             return SkipParams(True, {}, None)
-        values = inquiry.values
+        values = check.values
     else:
         values = values or {}
     if plan is not None:

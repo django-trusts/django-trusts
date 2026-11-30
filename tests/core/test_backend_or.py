@@ -46,7 +46,7 @@ class _BrokenTrusts:
 
 
 def _grant_users():
-    """User manager that mixes in the Trusts reverse inquiry."""
+    """User manager that mixes in the Trusts reverse query."""
     User = get_user_model()
 
     class GrantUsers(PermittedUsersManagerMixin, User._default_manager.__class__):

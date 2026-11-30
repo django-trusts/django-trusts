@@ -1,4 +1,4 @@
-"""One placeholder per inquiry value, and ``is_active`` in the statement (#300)."""
+"""One placeholder per check value, and ``is_active`` in the statement (#300)."""
 import json
 import re
 import yaml
@@ -20,7 +20,7 @@ import trusts.plan.rewrites as bind_once_module
 from trusts.plan.rewrites import BIND_ALIAS, BindRef, BindTable, SqlInt, bind_once, strip_exists_marker, trusts_bind_once
 from trusts.plan.walk import _render_reach_sql
 from trusts.errors import TrustsConfigurationError
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 from trusts.plan.users import _trusts_eligibility_q
 from tests.support import render_configured_lockfile, built_catalog, compiler
 from django.contrib.auth import get_user_model
@@ -121,8 +121,8 @@ class Issue300BooleanFieldTest(KernelHostRequiredMixin, TestCase):
             self.assertEqual(list(Document.objects.permitted(Authenticated(), permission)), [])
         handle = _document_handle()
         content = GuideDocument(title='note-300', pk=1)
-        self.assertIsNone(granted(built_catalog(handle), content, None, permission))
-        self.assertIsNone(granted(built_catalog(handle), content, object(), permission))
+        self.assertIsNone(permission_q(built_catalog(handle), content, None, permission))
+        self.assertIsNone(permission_q(built_catalog(handle), content, object(), permission))
 
 class Issue300BindOnceTest(SimpleTestCase):
 
@@ -540,7 +540,7 @@ class Issue300ManagerAnnotationTest(SimpleTestCase):
                     permitted = content['permitted']
                     named = content['named_filters'][0]
                     user = User(pk=1)
-                    raw_sql, raw_params = built_catalog(handle)._string_content_grant(
+                    raw_sql, raw_params = built_catalog(handle)._string_permitted(
                         ReviewDocument, user, 'documents.change_reviewdocument',
                     ).query.sql_with_params()
                     self._assert_cardinality_and_order(permitted, raw_params)

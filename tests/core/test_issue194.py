@@ -22,7 +22,7 @@ from trusts.backends import TrustModelBackendMixin
 from tests.support import scoped_permitted_content as filter_by_permitted_content
 from trusts.plan.relations import PlanQueryCompiler
 from trusts.compile.compilers import Compiler
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 from trusts.decorators import permission_required
 HOST = HOST_BACKEND
 DOCUMENT = DOCUMENT_BACKEND
@@ -135,8 +135,8 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
     def test_fold_family_handle_is_omitted_from_core_aggregates(self):
         settings = self._family_patches()
         with settings:
-            rel_only = granted(self.rel_handle, Document.objects.all(), self.alice, self.change)
-            fold_only = granted(self.fold_handle, Document.objects.all(), self.alice, self.change)
+            rel_only = permission_q(self.rel_handle, Document.objects.all(), self.alice, self.change)
+            fold_only = permission_q(self.fold_handle, Document.objects.all(), self.alice, self.change)
             self.assertIsNotNone(rel_only)
             self.assertIsNone(fold_only)
             mixed = rel_only if fold_only is None else rel_only | fold_only

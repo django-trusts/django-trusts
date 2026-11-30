@@ -15,7 +15,7 @@ from trusts.errors import TrustsConfigurationError
 from trusts.plan.contents import (
     _apply_checked_user,
     _as_q,
-    _compile_granted,
+    _compile_permission_q,
     _delegated_content_exists,
     _delegation_reaches,
     _delegation_sponsor_q,
@@ -36,25 +36,25 @@ from trusts.plan.relations import (
 def _bound_all_match(catalog, candidates, user, permission, *, kind='complete',
                      extra_q=None, permission_model=None, skipped=()):
     """Candidate queryset and grant ``Q`` for :func:`all_match`, or ``None``."""
-    granted_q = _compile_granted(
+    permission_q = _compile_permission_q(
         catalog, candidates, user, permission, kind=kind,
         permission_model=permission_model,
         skipped=skipped,
     )
-    if granted_q is None:
+    if permission_q is None:
         return None
     if extra_q is not None:
-        granted_q = granted_q & extra_q
+        permission_q = permission_q & extra_q
     return bind_once(
-        candidate_queryset(candidates), granted_q, user_model=catalog.user_model,
+        candidate_queryset(candidates), permission_q, user_model=catalog.user_model,
     )
 
 
-def all_rows_hold(qs, granted_q):
-    """True when ``qs`` is nonempty and every row holds ``granted_q``."""
+def all_rows_hold(qs, permission_q):
+    """True when ``qs`` is nonempty and every row holds ``permission_q``."""
     stats = qs.aggregate(
         total=Count('pk', distinct=True),
-        lacking=Count('pk', distinct=True, filter=~granted_q),
+        lacking=Count('pk', distinct=True, filter=~permission_q),
     )
     return stats['total'] > 0 and stats['lacking'] == 0
 
@@ -98,19 +98,19 @@ def _instance_grant_queryset(catalog, obj, user, permission, *, kind='complete',
 
     The condition overlay is ``extra_q``. The row is the stored primary key.
     """
-    granted_q = _compile_granted(
+    permission_q = _compile_permission_q(
         catalog, obj, user, permission, kind=kind,
         permission_model=permission_model,
         skipped=skipped,
     )
-    if granted_q is None:
+    if permission_q is None:
         return None
     if extra_q is not None:
-        granted_q = granted_q & extra_q
+        permission_q = permission_q & extra_q
     model = obj._meta.concrete_model
     return protected_row(
         model._default_manager.filter(pk=obj.pk),
-    ).filter(granted_q)
+    ).filter(permission_q)
 
 
 def _bound_saved_row(catalog, obj, user, permission, *, kind='complete',
@@ -155,13 +155,13 @@ def instance_match(catalog, obj, user, permission, *, kind='complete', extra_q=N
     ``None`` when the catalog is inapplicable. ``extra_q`` is an optional
     overlay (AND); it never creates a grant.
     """
-    inquiry = _instance_exists_query(
+    query = _instance_exists_query(
         catalog, obj, user, permission, kind=kind, extra_q=extra_q,
         permission_model=permission_model, skipped=skipped,
     )
-    if inquiry is None:
+    if query is None:
         return None
-    return bool(inquiry)
+    return bool(query)
 
 
 def _compile_common_permissions(catalog, candidates, user, *, kind='complete',

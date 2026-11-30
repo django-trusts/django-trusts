@@ -1,8 +1,8 @@
-"""Register checks, condition agreement, and fail-closed inquiries.
+"""Register checks, condition agreement, and fail-closed checks.
 
 These cases exercise paths the kernel suite did not reach: rejected
 ``register()`` shapes, named filters on permission and user fields,
-reverse-inquiry agreement, a catalog-less backend, and bind-once when
+reverse-query agreement, a catalog-less backend, and bind-once when
 the query shape is not one this pass rewrites.
 """
 
@@ -184,7 +184,7 @@ class BuilderSurfaceTest(SimpleTestCase):
 
 
 class _GapBackend(TrustModelBackendMixin, ModelBackend):
-    """Mixin backend with no app catalog. Every inquiry denies."""
+    """Mixin backend with no app catalog. Every check denies."""
 
 
 class MixinRequiredBackend(ModelBackend):
@@ -341,7 +341,7 @@ class RegisterRejectionTest(SimpleTestCase):
                 'delegate': 'delegate',
                 'sponsor': 'sponsor',
                 'content': 'node',
-                'condition': lambda row, inquiry, extra: row.delegate == row.sponsor,
+                'condition': lambda row, check, extra: row.delegate == row.sponsor,
             }, 'one or two'),
             ('zero-args', {
                 'trust': self.Bridge,
@@ -792,7 +792,7 @@ _Outside.__module__ = 'not_installed.backends'
 class UncatalogedBackendTest(TestCase):
     """A mixin backend with no catalog does not grant."""
 
-    def test_every_inquiry_is_empty(self):
+    def test_every_check_is_empty(self):
         User = get_user_model()
         backend = _Outside()
         user = User(pk=1)
@@ -801,8 +801,8 @@ class UncatalogedBackendTest(TestCase):
         self.assertEqual(backend.get_all_permissions(user, user), set())
         self.assertEqual(backend.get_group_permissions(user, user), set())
         self.assertIsNone(backend.permitted_users_predicate(user, 'auth.view_user'))
-        self.assertIsNone(backend.complete_grant_q(User.objects.none(), user, user))
-        self.assertIsNone(backend.permitted_grant_q(
+        self.assertIsNone(backend.complete_permission_q(User.objects.none(), user, user))
+        self.assertIsNone(backend.permitted_permission_q(
             User.objects.none(), user, 'auth.view_user',
         ))
         self.assertEqual(
@@ -1431,7 +1431,7 @@ def _permission(model, codename, name=None):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class NamedFilterAgreementTest(TransactionTestCase):
-    """Forward and reverse inquiries agree on permission and user filters."""
+    """Forward and reverse checks agree on permission and user filters."""
 
     def setUp(self):
         super().setUp()
@@ -1763,7 +1763,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
                 ),
             )
 
-    def test_catalog_rejects_an_inquiry_it_cannot_read(self):
+    def test_catalog_rejects_a_check_it_cannot_read(self):
         handle = self._handle(
             'plain', lambda user, permission, obj: obj.title == 'open',
         )
@@ -1802,10 +1802,10 @@ class NamedFilterAgreementTest(TransactionTestCase):
         self.assertEqual(list(catalog.filter_by_permitted_content(
             self.Note.objects.all(), self.alice, unsaved_perm, content=note,
         )), [])
-        self.assertEqual(list(catalog._question_named_filter_grant(
+        self.assertEqual(list(catalog._question_named_filter_check(
             self.Note, 'plain', None, self.code,
         )), [])
-        self.assertEqual(list(catalog._question_named_filter_grant(
+        self.assertEqual(list(catalog._question_named_filter_check(
             self.Note, 'plain', self.alice, unsaved_perm,
         )), [])
         self.assertIsNone(catalog._question_conditional_has_perm(
@@ -1818,7 +1818,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class ReversePrincipalTest(TransactionTestCase):
-    """Reverse inquiry fails closed on a principal SQL cannot match."""
+    """Reverse query fails closed on a principal SQL cannot match."""
 
     def test_concrete_anonymous_and_authenticated_columns_are_enforced(self):
         class FlagNote(models.Model):

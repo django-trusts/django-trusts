@@ -166,7 +166,7 @@ the same queryset with ``from_queryset``:
 concrete forms when no custom queryset is required. Plain
 ``user.has_perm(permission, document)`` object checks do not require
 either one. ``.permitted(user, permission, conditions=(), *, extra_q=None)``
-is the content-list inquiry. A string or saved ``auth.Permission`` keeps
+is the content-list query. A string or saved ``auth.Permission`` keeps
 the registered user conditions, overrides, and relationship grants as the
 object check. A saved application-owned terminal matches by primary key.
 ``extra_q`` is an optional ``Q`` ANDed in the same statement.
@@ -344,9 +344,9 @@ Permission checks keep the familiar Django spelling:
        document,
    )
 
-The same correlated policy drives object checks, permission enumeration,
+The same correlated permission rules drive object checks, permission enumeration,
 ``QuerySet.permitted()``, users from content, and the lockfile.
-The sponsor's authority limits all of those inquiries.
+The sponsor's authority limits all of those checks.
 
 Several delegated relationship models may target the same content model. Each
 relationship provides another way to receive permission: its own delegate,
@@ -518,7 +518,7 @@ The permission may also use Django's string form:
 The result is a lazy queryset of the configured user model. Normal queryset
 operations remain available.
 
-Applications that own their user model may expose the same inquiry on their
+Applications that own their user model may expose the same check on their
 existing user manager:
 
 .. code-block:: python
@@ -575,7 +575,7 @@ Setting the same name replaces that condition. Pass ``None`` to remove it:
 
    registry.set_user_condition("is_active", None)
 
-Use ``skip_<name>=True`` to skip a condition for one Trusts inquiry. For
+Use ``skip_<name>=True`` to skip a condition for one Trusts check. For
 example, inspect an inactive user's grants:
 
 .. code-block:: python
@@ -625,7 +625,7 @@ a missing object produces 404 and an existing unauthorized object produces
 view deliberately needs one, for example
 ``permission_required(Document, permission, (), skip_is_active=True)``.
 Those values are fixed when the decorator is created and forwarded to the
-Trusts inquiry; they are not selected from request data.
+Trusts check; they are not selected from request data.
 
 Object checks, permission enumeration, queryset filtering, and view protection
 consume the same normalized registrations.
@@ -734,7 +734,7 @@ expressions can be used in named filters.
 
 Clock precision and time-zone behavior of ``Now()`` follow the database
 backend. An evaluated queryset keeps its cached results; make a fresh
-inquiry to check expiration again.
+check to check expiration again.
 
 Python ``in``, ``and`` / ``or`` / ``not``, unsupported calls, arithmetic,
 and indexing are rejected.

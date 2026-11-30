@@ -1,4 +1,4 @@
-# Permission inquiries
+# Permission checks
 
 Historical development record. Last source update: 2026-10-15.
 This reorganization has not been reviewed by a human for current accuracy.
@@ -6,9 +6,9 @@ This reorganization has not been reviewed by a human for current accuracy.
 Development reference consolidated from the #270 content-queryset contract,
 the #255 users-from-content contract, and the registry projection record.
 
-## Inquiry map
+## Check map
 
-| Inquiry | Public spelling |
+| Check | Public spelling |
 | --- | --- |
 | May this user do this on one object? | `user.has_perm(permission, object)` |
 | Which permissions does this user hold on one object? | `user.get_all_permissions(object)` |
@@ -22,14 +22,14 @@ Public contract for issue #270. `queryset.permitted(user, permission, conditions
 is implemented on `PermittedQuerySet`.
 
 The [user conditions, overrides, and named skip options](../source/index.rst#user-conditions-and-overrides)
-apply to this inquiry.
+apply to this check.
 
 ### Question
 
 Given one user and one permission, which rows in this content queryset may the
 user access?
 
-This is the content queryset inquiry in the user × permission × content map:
+This is the content queryset check in the user × permission × content map:
 
 ```python
 Repository.objects.permitted(
@@ -40,7 +40,7 @@ Repository.objects.permitted(
 
 It asks the same question as `user.has_perm(permission, object)` for a whole
 queryset. It is not exact codec parity with the current `has_perm` string
-parser, and it is not the inquiry for users from content answered by
+parser, and it is not the check for users from content answered by
 `content.get_permitted_users(permission)`.
 
 ### Public API
@@ -92,7 +92,7 @@ up as model `request`.
 `get_permitted_users` use this rule for string permission codes: the app
 label and codename come from the string, and the model comes from the object
 being checked. `.permitted()` is the queryset form of the
-`permission_required` inquiry, not a second codec.
+`permission_required` check, not a second codec.
 
 A saved `auth.Permission` instance is bound by its primary key. Building
 that queryset does not read `permission.content_type`. The [content-type boundary](../source/security-audit.md#permission-content-type)
@@ -142,7 +142,7 @@ lazy, so pagination applies in SQL.
 
 ### User and backend boundary
 
-The registry's user conditions and optional override apply to this inquiry.
+The registry's user conditions and optional override apply to this check.
 Named skip options select which registered user conditions and overrides to omit for that call.
 
 The result is Trusts' registered relationship-family projection. It does not
@@ -207,7 +207,7 @@ Both adapters use the [user conditions, overrides, and named skip options](../so
 
 ### Decision
 
-Core exposes two public adapters for the same inquiry for users from content:
+Core exposes two public adapters for the same check for users from content:
 
 ```python
 users = document.get_permitted_users(perm)
@@ -235,7 +235,7 @@ models and require passing a content instance already in hand. The content
 instance method still returns a normal user queryset, so downstream
 `.filter()`, `.exclude()`, `.annotate()`, and ordering remain available.
 
-### Inquiry scope
+### Check scope
 
 Queryset-valued content or permission inputs are deliberately deferred. They
 would require explicit ANY/ALL quantifiers, including separate quantifiers when
@@ -438,13 +438,13 @@ This issue does not add:
 - another spelling of `.authorized()` or Zero's `.permitted()`;
 - a replacement for application admin checks.
 
-Group-derived grants still contribute their member users to this inquiry. The
+Group-derived grants still contribute their member users to this check. The
 excluded “group twin” is a separate result that would return groups rather than
 users.
 
 ### Implementation slices and size
 
-The documentation pass exposed a larger surface than the original 8--13
+The documentation pass exposed a larger API than the original 8--13
 estimate.
 
 - Whole Core ticket: **13--21**
@@ -473,7 +473,7 @@ that owns it.
 
 ### Related work
 
-Issue #185 keeps the broader inquiry map and earlier user-to-content history.
+Issue #185 keeps the broader check map and earlier user-to-content history.
 
 Async dispatch #247 and the GH organization-admin work are independent.
 Most `OrgScopedAdmin` code protects Django admin services such as form

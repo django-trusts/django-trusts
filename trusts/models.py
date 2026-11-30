@@ -62,7 +62,7 @@ class PermittedQuerySetMixin:
                 return self.none()
             return filter_listed(
                 self, user,
-                ask=lambda item, skipped: item.complete_grant_q(
+                ask=lambda item, skipped: item.complete_permission_q(
                     self, user, permission, skipped=skipped),
                 backend=backend, skip_flags=skip_flags, extra_q=extra_q,
             )
@@ -77,7 +77,7 @@ class PermittedQuerySetMixin:
         binding = _permitted_binding(model, normalized)
         return filter_listed(
             self, user,
-            ask=lambda item, skipped: item.permitted_grant_q(
+            ask=lambda item, skipped: item.permitted_permission_q(
                 self, user, label, skipped=skipped,
                 conditions=conditions, binding=binding, api='permitted'),
             backend=backend, skip_flags=skip_flags, extra_q=extra_q,
@@ -89,7 +89,7 @@ class PermittedQuerySet(PermittedQuerySetMixin, QuerySet):
 
 
 class PermittedUsersMixin:
-    """Content-instance adapter for the reverse permission inquiry.
+    """Content-instance adapter for the reverse permission check.
 
     ``content.get_permitted_users(perm)`` asks each listed backend for
     its own user predicate and ORs those predicates. The user model is
@@ -104,7 +104,7 @@ class PermittedUsersMixin:
 class PermittedUsersManagerMixin:
     """Optional adapter on an application's existing user manager.
 
-    ``permitted`` calls the one reverse inquiry. Each listed backend
+    ``permitted`` calls the one reverse query. Each listed backend
     contributes its own predicate. A queryset whose model is not
     ``AUTH_USER_MODEL``, or that is not a queryset, is empty.
     ``backend`` is one dotted path. Stock ``auth.User`` does not

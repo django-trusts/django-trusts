@@ -37,14 +37,14 @@ from trusts.models import (
 )
 from trusts.plan.grammar import Tree
 from trusts.plan.trivalent import (
-    GrantPredicate,
+    PermissionPredicate,
     Operand,
     _unwrap,
     _reached_text,
     compare,
     reachable_operand,
     field_operand,
-    grant_q,
+    permission_q,
     lower,
     Scope,
 )
@@ -192,7 +192,7 @@ class UnknownLoweringTests(TransactionTestCase):
                     cursor.execute(sql, tuple(_unwrap(param) for param in expr.params))
                     direct = {row[0] for row in cursor.fetchall()}
                 granted = set(Desk.objects.filter(
-                    grant_q(node, _bindings(Desk)),
+                    permission_q(node, _bindings(Desk)),
                 ).values_list('pk', flat=True))
                 self.assertEqual(direct, wanted)
                 self.assertEqual(granted, wanted)
@@ -694,7 +694,7 @@ class UnknownEntryTests(TransactionTestCase):
         without a user binding. An object comparison still runs. A user
         field cannot. ``Reachable`` on a permission attribute is rejected
         at registration. ``permission.name`` is rejected there too: a
-        string inquiry cannot read it, so it is not stored. A permission
+        string check cannot read it, so it is not stored. A permission
         row is the pk for a bare ``p``, and a real column for
         ``p.codename``. ``app_label`` agrees for a row and a codename.
         Two function grants compare and hash by that tree.
@@ -780,15 +780,15 @@ class UnknownEntryTests(TransactionTestCase):
             self.assertNotIn('user', skipped)
             row_bindings = _filter_bindings(Note, alice, change, User)
             string_bindings = _filter_bindings(Note, alice, PERM, User)
-            same = GrantPredicate(coalesced, row_bindings)
-            copy = GrantPredicate(coalesced, row_bindings)
-            other = GrantPredicate(lowered, row_bindings)
+            same = PermissionPredicate(coalesced, row_bindings)
+            copy = PermissionPredicate(coalesced, row_bindings)
+            other = PermissionPredicate(lowered, row_bindings)
             self.assertEqual(same, copy)
             self.assertEqual(hash(same), hash(copy))
             self.assertEqual(len({same, copy}), 1)
             self.assertNotEqual(same, other)
             self.assertEqual(len({same, other}), 2)
-            self.assertNotEqual(same, GrantPredicate(coalesced, string_bindings))
+            self.assertNotEqual(same, PermissionPredicate(coalesced, string_bindings))
             self.assertIs(same.__eq__(object()), NotImplemented)
             self.assertIs(same == object(), False)
             with published_class_catalog(
@@ -992,7 +992,7 @@ class EntryPointParityTests(TransactionTestCase):
 
     The via seed and the next walked user use one hop predicate. A
     named filter that mixes a scalar comparison with ``.contains()``
-    uses that same predicate. A delegated inquiry comparison keeps the
+    uses that same predicate. A delegated check comparison keeps the
     old bind and still agrees at the grant.
     """
 
@@ -1309,7 +1309,7 @@ class EntryPointParityTests(TransactionTestCase):
                                 via=('holder__via_manager', 8),
                             )
 
-    def test_inquiry_null_and_contains_agree(self):
+    def test_check_null_and_contains_agree(self):
         User = get_user_model()
 
         class Folder(models.Model):
@@ -1373,12 +1373,12 @@ class EntryPointParityTests(TransactionTestCase):
             change = Permission.objects.create(
                 content_type=ContentType.objects.get_for_model(Task),
                 codename='change_parityinq',
-                name='Can change parity inquiry',
+                name='Can change parity check',
             )
             other = Permission.objects.create(
                 content_type=ContentType.objects.get_for_model(Task),
                 codename='view_parityinq',
-                name='Can view parity inquiry',
+                name='Can view parity check',
             )
             ada = User.objects.create_user('inq-ada', password='x')
             bob = User.objects.create_user('inq-bob', password='x')

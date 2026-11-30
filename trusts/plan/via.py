@@ -66,7 +66,7 @@ from trusts.plan.walk import (
 )
 
 
-_inquiry = ContextVar('trusts_via_inquiry', default=None)
+_via_check = ContextVar('trusts_via_check', default=None)
 _reuse = ContextVar('trusts_via_reuse', default=None)
 _hop_record = ContextVar('trusts_via_hop_record', default=None)
 _UNSET = object()
@@ -74,13 +74,13 @@ _UNSET = object()
 
 @contextmanager
 def via_scope(catalog=None, skipped=None, filters=_UNSET, content=_UNSET):
-    """Inquiry values read while a ``via=`` predicate is built.
+    """Check values read while a ``via=`` predicate is built.
 
     ``filters`` and ``content`` are kept when a nested scope does not
-    pass them. ``content`` is a saved object for a reverse inquiry; a
-    forward inquiry leaves it unset so object values stay outer columns.
+    pass them. ``content`` is a saved object for a reverse query; a
+    forward check leaves it unset so object values stay outer columns.
     """
-    current = dict(_inquiry.get() or {})
+    current = dict(_via_check.get() or {})
     if catalog is not None:
         current['conditions'] = getattr(catalog, 'user_conditions', None)
     if skipped is not None:
@@ -89,15 +89,15 @@ def via_scope(catalog=None, skipped=None, filters=_UNSET, content=_UNSET):
         current['filters'] = tuple(filters or ())
     if content is not _UNSET:
         current['content'] = content
-    token = _inquiry.set(current)
+    token = _via_check.set(current)
     try:
         yield
     finally:
-        _inquiry.reset(token)
+        _via_check.reset(token)
 
 
 class _HopWalk(object):
-    """Along walk plus the user-condition text for one inquiry."""
+    """Along walk plus the user-condition text for one check."""
 
     def __init__(self, walk, hop_sql, hop_format=None):
         self._walk = walk
@@ -336,12 +336,12 @@ def _reached_sponsor_q(delegation, ordinary):
     """
     if not selects_reached_users(delegation) or replaces_user(ordinary):
         return None
-    inquiry = _inquiry.get() or {}
-    if 'conditions' in inquiry:
-        conditions = inquiry['conditions']
+    check = _via_check.get() or {}
+    if 'conditions' in check:
+        conditions = check['conditions']
     else:
         conditions = None
-    skipped = inquiry.get('skipped') or {}
+    skipped = check.get('skipped') or {}
     model = ordinary.user_model._meta.concrete_model
     rules = compile_user_rules(
         model, ordinary.user_field, conditions, role='sponsor',
@@ -356,14 +356,14 @@ def _reached_sponsor_q(delegation, ordinary):
 
 
 def _capture(record):
-    inquiry = _inquiry.get() or {}
+    check = _via_check.get() or {}
     model = principal_model(record)
-    if 'conditions' in inquiry:
-        stored = inquiry['conditions']
+    if 'conditions' in check:
+        stored = check['conditions']
     else:
         stored = None
     rules = stored if stored is not None else builtin_user_conditions(model)
-    skipped = inquiry.get('skipped') or {}
+    skipped = check.get('skipped') or {}
     role = condition_role(record)
     selected = []
     for rule in rules:
@@ -371,8 +371,8 @@ def _capture(record):
             selected.append((rule.name, rule.expr, bool(skipped.get(rule.name, False))))
     filters = ()
     if cuts_users(record.via, model):
-        filters = tuple(inquiry.get('filters') or ())
-    content = inquiry.get('content', None)
+        filters = tuple(check.get('filters') or ())
+    content = check.get('content', None)
     return selected, filters, content
 
 
@@ -928,7 +928,7 @@ def _object_value(model, content, path, name, *, identity=False):
     if not path:
         raise _cannot(name)
     if content is not None and identity:
-        # Inverse inquiry. Join the target so both relations compare in
+        # Inverse check. Join the target so both relations compare in
         # one identity domain. A Python NULL would lose that column type.
         if content.pk is None:
             raise _cannot(name)
@@ -937,7 +937,7 @@ def _object_value(model, content, path, name, *, identity=False):
         except PermissionConditionError as exc:
             raise _cannot(name) from exc
     if content is not None:
-        # Inverse inquiry: ``content`` is the candidate row. Read that
+        # Inverse check: ``content`` is the candidate row. Read that
         # object. Do not build a subquery off the grant or the user.
         value = _read_instance(content, path, name)
         hint = 'content.%s' % path[-1]

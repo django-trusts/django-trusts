@@ -33,7 +33,7 @@ _CODENAME = 'change_document'
 
 
 def _runtime_value(token, *, user, content, permission):
-    """Value one lockfile token takes in this inquiry."""
+    """Value one lockfile token takes in this check."""
     if token == '$user.id':
         return user.pk
     if token == '$content.id':
@@ -116,7 +116,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             editor.delete_model(DocumentPermission)
             editor.delete_model(Document)
 
-    def test_string_and_permission_inquiries_match_the_lockfile_row(self):
+    def test_string_and_permission_checks_match_the_lockfile_row(self):
         User = get_user_model()
         user = User.objects.create_user('lock-permission', password='x')
         doc = Document.objects.create(title='specs', confidential=False)
@@ -226,9 +226,9 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         self.assertIs(params_off[diffs[0]], False)
         self.assertIs(params_on[diffs[0]], True)
 
-    def test_all_match_negation_is_the_locked_grant(self):
+    def test_all_match_negation_is_the_locked_permission(self):
         from trusts.plan.aggregates import _bound_all_match
-        from trusts.plan.contents import _compile_granted
+        from trusts.plan.contents import _compile_permission_q
         User = get_user_model()
         user = User(pk=7, is_active=True, username='grant')
         user._state.adding = False
@@ -237,7 +237,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         with published_class_catalog(DocumentBackend, _document_handle()) as catalog:
             subject = Document.objects.all()
             _denied, values = catalog._resolve_skipped(user, {})
-            granted = _compile_granted(
+            granted = _compile_permission_q(
                 catalog, subject, user, permission,
                 kind='complete', skipped=values,
             )
@@ -248,7 +248,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             self.assertIsNotNone(granted)
             self.assertIsNotNone(bound)
             _queryset, grant_q = bound
-            locked = catalog._question_content_grant(Document, user, permission)
+            locked = catalog._question_permitted(Document, user, permission)
             grant_where = _where_clause(Document.objects.filter(grant_q).query)
             locked_where = _where_clause(locked.query)
             negated_where = _where_clause(Document.objects.filter(~grant_q).query)

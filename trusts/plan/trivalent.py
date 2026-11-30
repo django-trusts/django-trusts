@@ -1142,7 +1142,7 @@ def _exporting():
     return _export_scope.get() is not None
 
 
-class GrantLookup(Lookup):
+class PermissionLookup(Lookup):
     """The three-valued expression itself. True is the only permitted result.
 
     Django would otherwise compare the expression to ``True``. On SQLite
@@ -1163,8 +1163,8 @@ class GrantLookup(Lookup):
         return [self.predicate]
 
 
-class GrantPredicate(Expression):
-    """One condition as a conditional expression. True is the only grant."""
+class PermissionPredicate(Expression):
+    """One condition as a conditional expression. True is the only permitted result."""
 
     conditional = True
 
@@ -1177,7 +1177,7 @@ class GrantPredicate(Expression):
         self, query=None, allow_joins=True, reuse=None,
         summarize=False, for_save=False,
     ):
-        return GrantLookup(copy.copy(self))
+        return PermissionLookup(copy.copy(self))
 
     def as_sql(self, compiler, connection):
         qn = connection.ops.quote_name
@@ -1199,14 +1199,14 @@ class GrantPredicate(Expression):
 
     def set_source_expressions(self, exprs):
         if exprs:
-            raise TypeError('GrantPredicate has no source expressions.')
+            raise TypeError('PermissionPredicate has no source expressions.')
 
     @property
     def identity(self):
-        return (GrantPredicate, _tree_key(self.node), _binding_key(self.bindings))
+        return (PermissionPredicate, _tree_key(self.node), _binding_key(self.bindings))
 
     def __eq__(self, other):
-        if not isinstance(other, GrantPredicate):
+        if not isinstance(other, PermissionPredicate):
             return NotImplemented
         return self.identity == other.identity
 
@@ -1214,5 +1214,5 @@ class GrantPredicate(Expression):
         return hash(self.identity)
 
 
-def grant_q(node, bindings):
-    return Q(GrantPredicate(node, bindings))
+def permission_q(node, bindings):
+    return Q(PermissionPredicate(node, bindings))

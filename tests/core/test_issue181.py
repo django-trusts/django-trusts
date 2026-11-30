@@ -55,13 +55,13 @@ class ShareNothingQuerySetAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.host = HostTrustModelBackend()
         self.document_backend = DocumentBackend()
 
-    def _granted_qs(self, *documents):
+    def _permission_qs(self, *documents):
         return Document.objects.filter(pk__in=[document.pk for document in documents])
 
-    def test_named_filter_overlays_granted_queryset_at_one_sql(self):
-        one = self._granted_qs(self.open_one)
-        many = self._granted_qs(self.open_one, self.open_two)
-        mixed = self._granted_qs(self.open_one, self.open_two, self.secret)
+    def test_named_filter_overlays_permission_queryset_at_one_sql(self):
+        one = self._permission_qs(self.open_one)
+        many = self._permission_qs(self.open_one, self.open_two)
+        mixed = self._permission_qs(self.open_one, self.open_two, self.secret)
         with self.assertNumQueries(1):
             self.assertTrue(self.document_backend.has_perm(self.alice, FILTERED, one))
         with self.assertNumQueries(1):
@@ -93,7 +93,7 @@ class ShareNothingQuerySetAuthorizationTest(KernelHostRequiredMixin, TestCase):
                 self.assertTrue(self.alice.has_perm(PERM, mixed))
 
     def test_named_filter_does_not_create_authorization(self):
-        many = self._granted_qs(self.open_one, self.open_two)
+        many = self._permission_qs(self.open_one, self.open_two)
         with self.assertNumQueries(1):
             self.assertFalse(self.document_backend.has_perm(self.bob, FILTERED, many))
         with self.assertNumQueries(1):
@@ -111,7 +111,7 @@ class ShareNothingQuerySetAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.assertFalse(self.bob.has_perm(PERM, many))
 
     def test_unknown_local_filter_is_non_match_at_zero_sql(self):
-        many = self._granted_qs(self.open_one, self.open_two)
+        many = self._permission_qs(self.open_one, self.open_two)
         with self.assertNumQueries(0):
             self.assertFalse(self.document_backend.has_perm(self.alice, MISSING, many))
             self.assertFalse(self.host.has_perm(self.alice, MISSING, many))
@@ -127,9 +127,9 @@ class ShareNothingQuerySetAuthorizationTest(KernelHostRequiredMixin, TestCase):
     def test_split_path_grants_do_not_or_before_all_candidates(self):
         DocumentGrant.objects.filter(document=self.open_two, user=self.alice).delete()
         DocumentAltGrant.objects.create(document=self.open_two, user=self.alice, permission=self.change)
-        one = self._granted_qs(self.open_one)
-        two = self._granted_qs(self.open_two)
-        both = self._granted_qs(self.open_one, self.open_two)
+        one = self._permission_qs(self.open_one)
+        two = self._permission_qs(self.open_two)
+        both = self._permission_qs(self.open_one, self.open_two)
         alt = compiler(user_model=get_user_model(), path='tests.core.alt181')
         alt.register(
             trust=DocumentAltGrant, user='user',
@@ -157,8 +157,8 @@ class ShareNothingQuerySetAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.assertFalse(self.alice.has_perm(PERM, two))
 
     def test_duplicate_path_is_two_evaluations(self):
-        qs = self._granted_qs(self.open_one)
-        mixed = self._granted_qs(self.open_one, self.secret)
+        qs = self._permission_qs(self.open_one)
+        mixed = self._permission_qs(self.open_one, self.secret)
         with override_settings(AUTHENTICATION_BACKENDS=(HOST_BACKEND, DOCUMENT_BACKEND, DOCUMENT_BACKEND)):
             with self.assertNumQueries(1):
                 self.assertTrue(self.document_backend.has_perm(self.alice, FILTERED, qs))

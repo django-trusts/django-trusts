@@ -2,7 +2,7 @@
 
 A sponsor's ordinary ``along=`` grant counts in the delegation ceiling.
 A delegation row may walk ``along=`` itself. When both walk, the delegate
-is allowed only on objects both walks reach. Reverse inquiry agrees with
+is allowed only on objects both walks reach. Reverse query agrees with
 ``has_perm``. One delegation level stays rejected.
 """
 import yaml

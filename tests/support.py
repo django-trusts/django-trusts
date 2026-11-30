@@ -147,7 +147,7 @@ def _publish_built(built):
         owners = configs[:len(built)] or configs[:1]
         paths = tuple(
             '%s.%s' % (cls.__module__, cls.__name__)
-            for cls in _inquiry_backend_classes(owners))
+            for cls in _check_backend_classes(owners))
         with override_settings(AUTHENTICATION_BACKENDS=paths):
             yield tuple(built)
     finally:
@@ -327,7 +327,7 @@ def install_writable_registry(config, path, contribute=None):
 
 @contextmanager
 def listed_relationship(factories):
-    """Publish these factories as the catalogs inquiry and the lockfile see.
+    """Publish these factories as the catalogs check and the lockfile see.
 
     Each factory is stored on its own mixin config, in ``INSTALLED_APPS``
     order. Each listed backend's module lives in that config.
@@ -397,11 +397,11 @@ def unbound_named_filters(backend_cls):
         write_catalog(config, saved)
 
 
-def _inquiry_backend_classes(configs):
+def _check_backend_classes(configs):
     """One backend class in each config's package, so construction finds it."""
     built = []
     for index, config in enumerate(configs):
-        module_name = '%s.listed_inquiry' % config.name
+        module_name = '%s.listed_check' % config.name
         module = sys.modules.get(module_name)
         if module is None:
             module = types.ModuleType(module_name)
@@ -410,7 +410,7 @@ def _inquiry_backend_classes(configs):
         class Backend(TrustModelBackendMixin, ModelBackend):
             pass
 
-        name = 'ListedInquiryBackend%d' % index
+        name = 'ListedCheckBackend%d' % index
         Backend.__name__ = name
         Backend.__qualname__ = name
         Backend.__module__ = module_name

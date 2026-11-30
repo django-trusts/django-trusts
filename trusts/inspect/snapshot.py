@@ -283,8 +283,8 @@ class _LockfileVisitor(object):
     def visit(self, question):
         if question.name == 'named_filter':
             return self._visit_named_filter(question)
-        if question.name == 'named_filter_grant':
-            return self._visit_named_filter_grant(question)
+        if question.name == 'named_filter_check':
+            return self._visit_named_filter_check(question)
         content = self._ensure_content(
             question.content_model, question.records, question.delegations,
         )
@@ -389,17 +389,17 @@ class _LockfileVisitor(object):
             return None
         user = _role_sentinel(records[0], 'user', self.alias)
         content = _content_sentinel(model, self.alias)
-        inquiry = self.catalog._question_conditional_has_perm(
+        query = self.catalog._question_conditional_has_perm(
             user, content, _change_permission_code(model), question.code,
         )
-        if inquiry is None:
+        if query is None:
             return None
         return _sql_row(_compile_queryset(
-            inquiry, self.alias, record=records[0], expr=question.expr,
+            query, self.alias, record=records[0], expr=question.expr,
             records=records,
         ))
 
-    def _visit_named_filter_grant(self, question):
+    def _visit_named_filter_check(self, question):
         """``.permitted(user, code, conditions=(name,))`` on the filter row.
 
         The ``has_perm`` key is already the saved-instance statement.
@@ -854,7 +854,7 @@ class _LockfileConditionText(object):
         return text
 
     def _eq(self, node):
-        row = node.inquiry_partner()
+        row = node.check_partner()
         if row is not None:
             return self._membership(row)
         return self._pair(node, '==')
