@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 env:
-  # Zero #268 / django-trusts-zero #59 dev merge (6790eafa582044c0b74fbea65a1de3618456b4f1).
-  COMPANION_ZERO_SHA: 6790eafa582044c0b74fbea65a1de3618456b4f1
-  # gh-permissions dev after #58.
-  COMPANION_GH_SHA: 41cd5626da2db5bfa79a6dfe8ef4ba79e2da34b2
+  # django-trusts-zero #62. Lockfile names. #378 is repinned after #379 lands.
+  COMPANION_ZERO_SHA: c0cccff85abf16c99f85c91eb639713b1b38fcaa
+  # django-trusts-gh-permissions #62. Lockfile names.
+  COMPANION_GH_SHA: 30510792c38b0c03123a640753701f7715d8c202
 
 jobs:
   tests:
@@ -80,7 +80,9 @@ jobs:
         python -m pip install --upgrade pip
         python -m pip install "Django>=6.1,<6.2" coverage
         python -m pip install -e . --config-settings editable_mode=compat
-        python -m pip install -e .deps/django-trusts-zero --config-settings editable_mode=compat
+        # Zero #62 requires django-trusts>=1.1.0b1. This branch is 1.0.0rc1.
+        # Keep this checkout; do not let pip replace it.
+        python -m pip install -e .deps/django-trusts-zero --config-settings editable_mode=compat --no-deps
     - name: Matrix B pair proofs
       run: python scripts/verify-pair-zero.py
     - name: Library suite against paired Zero
