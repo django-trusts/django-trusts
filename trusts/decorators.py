@@ -88,9 +88,9 @@ def permission_required(model, permission, conditions=(), backend=None,
     an empty queryset and does not raise. Denial when no backend
     returns a row is ``PermissionDenied`` when the row exists and
     ``Http404`` when it does not. ``backend`` is one dotted path.
-    Does not use ``user.has_perm`` or the legacy Zero
-    ``trusts.zero.decorators.permission_required(perm, **fieldlookups)`` /
-    ``P`` / ``K`` / ``G`` / ``O`` surface.
+    Does not use ``user.has_perm`` or the legacy Zero request decorator
+    ``permission_required(perm, **fieldlookups)`` / ``P`` / ``K`` / ``G`` /
+    ``O``.
     Django's object-level ``user.has_perm`` OR across authentication
     backends is a different layer.
 
