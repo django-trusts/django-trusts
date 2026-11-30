@@ -113,7 +113,7 @@ def _named_filter_q(named_filters, content, code, singular, user_model):
     """User-queryset ``Q``, ``True``, or ``None`` (fail closed).
 
     ``named_filters`` maps ``(model label, code)`` to ``(model, tree)``.
-    ``None`` means this catalog grants nobody for this condition, matching
+    ``None`` means this catalog permits nobody for this condition, matching
     a singular object check that returns false. Object-side fields are a
     subquery on the saved row. Construction does not query.
     """

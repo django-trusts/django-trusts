@@ -554,7 +554,7 @@ does not grow ``permitted``.
 User conditions and overrides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A user condition must hold for every grant. A user override grants the
+A user condition must hold for every grant. A user override permits the
 checked user without an ordinary grant.
 
 The only default condition is ``is_active``, if the field exists.
@@ -633,8 +633,8 @@ consume the same normalized registrations.
 Named filters
 -------------
 
-A named filter further constrains an existing permission; it cannot grant
-permission by itself. Register it against the protected model during
+A named filter further constrains an existing permission; it cannot permit
+by itself. Register it against the protected model during
 ``AppConfig.ready()`` with ``registry.add_named_filter(...)``.
 
 Its condition is a three-argument lambda or function: ``u`` is the requesting
@@ -705,7 +705,7 @@ combining them with ``&`` or ``|``.
 
 Conditions combine using SQL three-valued logic: for example, True | Unknown
 is True. An ordinary comparison with a NULL operand or an unreachable field
-evaluates to Unknown. Only a final True grants permission.
+evaluates to Unknown. Only a final True permits the action.
 
 The supported functions come from ``trusts.functions``; Django's own versions
 are rejected by ``register()``. Arguments may be fields, typed constants, or

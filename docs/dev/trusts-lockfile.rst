@@ -29,7 +29,7 @@ alias for one invocation with ``--database``:
 
 .. code-block:: console
 
-   python manage.py trusts_lockfile --database policy_inspection
+   python manage.py trusts_lockfile --database lockfile_inspection
 
 The command writes YAML using the installed PyYAML writer. The selected Django
 database backend and driver determine SQL quoting, placeholders, operators, and
@@ -127,14 +127,14 @@ model. Regenerating the lockfile after this condition is present changes
 the SQL bytes for every ``auth.Permission`` grant.
 
 ``get_permitted_users`` is the reverse of ``permitted``: one saved content
-object and one permission, compiled to the users that backend can grant.
+object and one permission, compiled to the users that backend permits.
 The locked statement is that backend branch only. It carries the backend's
 registered user conditions, any user override, and the grant
 ``EXISTS``. It does not OR other authentication backends. The content primary
 key is the call input ``$content.<target>``. The permission row is the call
 input ``$permission.<target>``. The candidate
 user is the outer row. ``content.get_permitted_users(perm)`` and optional
-``User.objects.permitted(content, perm)`` share this one policy entry
+``User.objects.permitted(content, perm)`` share this one lockfile entry
 because they use the same compiler for users from content; the document does not duplicate
 their SQL. The lockfile key stays ``get_permitted_users``. For an ``Along``
 registration, the recursive query walks the inverse graph from the supplied
@@ -385,8 +385,8 @@ CI that executes runtime tests against several engines may still review one
 lockfile. Configure a dedicated inspection alias, set
 ``TRUSTS_LOCKFILE_DATABASE`` to that alias in application settings, and keep the
 same value in every CI job that renders or runs E009. For example, a MySQL
-``default`` runtime database and a SQLite ``policy`` inspection alias can share
-one committed SQLite lockfile: E009 follows ``policy``, not ``default``.
+``default`` runtime database and a SQLite ``lockfile`` inspection alias can share
+one committed SQLite lockfile: E009 follows ``lockfile``, not ``default``.
 Repeated renders through the selected alias must match the committed bytes.
 The runtime test database and the lockfile renderer are separate choices. If
 an application intentionally reviews several deployment dialects, it may

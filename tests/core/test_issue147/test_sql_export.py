@@ -1,8 +1,8 @@
-"""Schema-1 SQL policy export, lockfile bytes, and trusts.E009."""
+"""Schema-1 SQL lockfile export, lockfile bytes, and trusts.E009."""
 from tests.support import (
     compiler,
     listed_relationship,
-    render_configured_policy,
+    render_configured_lockfile,
 )
 import datetime
 import json
@@ -292,7 +292,7 @@ def _e009():
 class LockfileGoldenTest(SimpleTestCase):
 
     def test_sqlite_document_matches_the_guide_bytes(self):
-        payload = render_configured_policy(_document_handle())
+        payload = render_configured_lockfile(_document_handle())
         self.assertEqual(golden_lock_bytes(payload), golden_lock_bytes(GOLDEN_SQLITE))
         self.assertTrue(payload.endswith(b'\n'))
         self.assertFalse(payload.endswith(b'\n\n'))
@@ -352,7 +352,7 @@ class LockfileGoldenTest(SimpleTestCase):
                 handle.register(trust=trust, user='user', permission='permission', content=content_field)
             for model, code in filters:
                 handle.add_named_filter(model, code, _non_confidential)
-            return render_configured_policy(handle)
+            return render_configured_lockfile(handle)
         forward_trusts = ((DocumentPermission, 'document'), (OtherPermission, 'other'))
         forward_filters = ((Document, 'a_code'), (Document, 'z_code'))
         forward = render(forward_trusts, forward_filters)
@@ -376,12 +376,12 @@ class LockfileGoldenTest(SimpleTestCase):
         handle = _handle('documents.backends.DocumentBackend')
         handle.add_named_filter(Document, 'needs-review', _non_confidential)
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            render_configured_policy(handle)
+            render_configured_lockfile(handle)
         self.assertIn('needs-review', str(ctx.exception))
         self.assertIn('non-portable', str(ctx.exception))
         portable = _handle('documents.backends.DocumentBackend')
         portable.add_named_filter(Document, 'needs_review', _non_confidential)
-        document = yaml.safe_load(render_configured_policy(portable))
+        document = yaml.safe_load(render_configured_lockfile(portable))
         self.assertEqual(document['backends'][0]['contents'][0]['named_filters'][0]['id'], 'documents__Document__needs_review')
 
     def test_cond_entries_show_conditions_and_delegations_use_flow_maps(self):
@@ -389,7 +389,7 @@ class LockfileGoldenTest(SimpleTestCase):
         handle.register(trust=DocumentPermission, user='user', permission='permission', content='document')
         handle.register(trust=CappedDocumentPermission, user='user', permission='permission', content='document', condition=lambda trust: trust.caps.contains(trust.permission) & (trust.user == trust.user))
         handle.register(trust=PolicyDelegation, delegate='delegate', sponsor='sponsor', content='document', condition=lambda row, permission: row.permissions.contains(permission) & (row.delegate == row.sponsor))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         content = document['backends'][0]['contents'][0]
         plain, capped, delegated = (content['trusts'][0], content['trusts'][1], content['delegations'][0])
         self.assertEqual(plain['id'], 'documents__DocumentPermission__document')
@@ -400,7 +400,7 @@ class LockfileGoldenTest(SimpleTestCase):
         self.assertEqual(delegated['delegate'], {'path': 'delegate', 'model': 'auth.User', 'target': 'id'})
         self.assertEqual(delegated['sponsor'], {'path': 'sponsor', 'model': 'auth.User', 'target': 'id'})
         self.assertEqual(delegated['condition'], '$permission.id in permissions and delegate == sponsor')
-        text = render_configured_policy(handle).decode('utf-8')
+        text = render_configured_lockfile(handle).decode('utf-8')
         self.assertIn('delegate: {path: "delegate", model: "auth.User", target: "id"}\n', text)
         self.assertIn('sponsor: {path: "sponsor", model: "auth.User", target: "id"}\n', text)
         self.assertIn('condition: "$permission.id in caps and user == user"\n', text)
@@ -450,12 +450,12 @@ class LockfileGoldenTest(SimpleTestCase):
         handle = _handle('documents.backends.DocumentBackend')
         handle.register(trust=DocumentPermission, user='user', permission='permission', content='document', condition=lambda trust: trust.user == trust.user)
         handle.register(trust=DocumentPermission, user='user', permission='permission', content='document', condition=lambda trust: trust.permission == trust.permission)
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         cond_ids = [row['id'] for row in document['backends'][0]['contents'][0]['trusts']]
         self.assertEqual(cond_ids, ['documents__DocumentPermission__document__cond', 'documents__DocumentPermission__document__cond__2'])
         along = _handle('documents.backends.FolderBackend')
         along.register(trust=FolderGrant, user='user', permission='permission', content='folder', along=('folder__parent', 2))
-        along_document = yaml.safe_load(render_configured_policy(along))
+        along_document = yaml.safe_load(render_configured_lockfile(along))
         along_ids = [row['id'] for row in along_document['backends'][0]['contents'][0]['trusts']]
         self.assertEqual(along_ids, ['documents__FolderGrant__folder__along_folder__parent_S_2'])
         for trust_id in cond_ids + along_ids:
@@ -466,7 +466,7 @@ class LockfileGoldenTest(SimpleTestCase):
         handle = _handle('documents.backends.DocumentBackend')
         handle.register(trust=DocumentPermission, user='user', permission='permission', content='document')
         handle.register(trust=TeamDocumentPermission, user='team__members', permission='permission', content='document')
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         content = document['backends'][0]['contents'][0]
         trusts = content['trusts']
         self.assertEqual(len(trusts), 2)
@@ -491,7 +491,7 @@ class LockfileGoldenTest(SimpleTestCase):
     def test_empty_relationship_backend_is_omitted(self):
         populated = _document_handle('aaa.backends.DocumentBackend')
         empty = _handle('zzz.backends.EmptyBackend')
-        document = yaml.safe_load(render_configured_policy(empty, populated))
+        document = yaml.safe_load(render_configured_lockfile(empty, populated))
         paths = [row['path'] for row in document['backends']]
         self.assertEqual(paths, ['aaa.backends.DocumentBackend'])
         self.assertTrue(all(row['contents'] for row in document['backends']))
@@ -501,7 +501,7 @@ class LockfileGoldenTest(SimpleTestCase):
         factory = _document_handle()
         factory.family = 'ordered_fold'
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            render_configured_policy(factory)
+            render_configured_lockfile(factory)
         self.assertIn('ordered_fold', str(ctx.exception))
 
     def test_sqlite_export_does_not_execute_authorization_sql(self):
@@ -510,7 +510,7 @@ class LockfileGoldenTest(SimpleTestCase):
         try:
             with override_settings(DEBUG=True):
                 connection.queries_log.clear()
-                payload = render_configured_policy(_document_handle())
+                payload = render_configured_lockfile(_document_handle())
                 recorded = ' '.join((item['sql'] for item in connection.queries))
             self.assertIsNone(connection.connection)
             self.assertNotIn('documents_documentpermission', recorded)
@@ -522,7 +522,7 @@ class LockfileGoldenTest(SimpleTestCase):
     def test_along_forward_lockfile_is_portable_recursive_sql(self):
         handle = _handle('documents.backends.FolderAlongBackend')
         handle.register(trust=FolderGrant, user='user', permission='permission', content='folder', along=('folder__parent', 2))
-        payload = render_configured_policy(handle)
+        payload = render_configured_lockfile(handle)
         document = yaml.safe_load(payload)
         golden = yaml.safe_load(GOLDEN_ALONG)
         content = document['backends'][0]['contents'][0]
@@ -588,7 +588,7 @@ class LockfileGoldenTest(SimpleTestCase):
                 | (t.permission == t.permission)
             ),
         )
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         conditions = {}
         for content in document['backends'][0]['contents']:
             for trust in content['trusts']:
@@ -759,14 +759,14 @@ class LockfileRenderSentinelTest(SimpleTestCase):
     def test_uuid_pk_and_non_integer_target_export(self):
         actor_handle = _handle('documents.backends.ActorBackend')
         actor_handle.register(trust=PolicyActorGrant, user='user', permission='permission', content='document')
-        actor_doc = yaml.safe_load(render_configured_policy(actor_handle))
+        actor_doc = yaml.safe_load(render_configured_lockfile(actor_handle))
         actor_content = actor_doc['backends'][0]['contents'][0]
         actor_trust = actor_content['trusts'][0]
         self.assertEqual(actor_trust['user']['target'], 'id')
         self.assertEqual(actor_content['permitted']['params'], ['$user.id', '$content.id', '$content.app_label="documents"', '$content.model="document"', 'skip_is_active=False', 'user.is_active=True', '$permission.codename'])
         account_handle = _handle('documents.backends.AccountBackend')
         account_handle.register(trust=PolicyAccountGrant, user='user', permission='permission', content='document')
-        account_doc = yaml.safe_load(render_configured_policy(account_handle))
+        account_doc = yaml.safe_load(render_configured_lockfile(account_handle))
         account_content = account_doc['backends'][0]['contents'][0]
         account_trust = account_content['trusts'][0]
         self.assertEqual(account_trust['user'], {'path': 'user', 'model': 'documents.PolicyAccount', 'target': 'code'})
@@ -775,7 +775,7 @@ class LockfileRenderSentinelTest(SimpleTestCase):
     def test_custom_permission_pk_renders_the_resolved_target(self):
         handle = _handle('documents.backends.OperationBackend')
         handle.register(trust=OperationGrant, user='user', permission='permission', content='document', condition=lambda grant: grant.caps.contains(grant.permission))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         content = document['backends'][0]['contents'][0]
         grant = content['trusts'][0]
         self.assertEqual(grant['permission'], {'path': 'permission', 'model': 'documents.Operation', 'target': 'code'})
@@ -787,7 +787,7 @@ class LockfileRenderSentinelTest(SimpleTestCase):
 class LockfileConstantTest(SimpleTestCase):
 
     def test_supported_constant_families_match_golden_and_round_trip(self):
-        payload = render_configured_policy(_constant_family_handle())
+        payload = render_configured_lockfile(_constant_family_handle())
         self.assertEqual(
             golden_lock_bytes(payload), golden_lock_bytes(GOLDEN_CONSTANTS),
         )

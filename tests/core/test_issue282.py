@@ -17,7 +17,7 @@ from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from trusts.errors import TrustsConfigurationError
 from trusts.models import PermittedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
-from tests.support import render_configured_policy, compiler
+from tests.support import render_configured_lockfile, compiler
 
 
 def _handle(path='tests.core.issue282'):
@@ -310,7 +310,7 @@ class DelegatedAlongTest(TransactionTestCase):
 
     def test_lockfile_records_the_walk_that_runs(self):
         handle = self._register(sponsor_along=('issue__parent', 2), delegation_along=('issue__parent', 1))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         self.assertEqual(document['schema_version'], 1)
         content = document['backends'][0]['contents'][0]
         trust = content['trusts'][0]
@@ -329,7 +329,7 @@ class DelegatedAlongTest(TransactionTestCase):
             self.assertNotIn('json_', row['sql'].lower())
 
     def _assert_content_walk_sql(self, handle, bounds, table=None):
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         self.assertEqual(document['schema_version'], 1)
         content = document['backends'][0]['contents'][0]
         for operation in ('permitted', 'has_perm', 'get_all_permissions', 'get_permitted_users'):
@@ -507,6 +507,6 @@ class DelegatedAlongTest(TransactionTestCase):
                 self.assertIn('notes.attachment', str(raised.exception))
                 with self.assertRaises(TrustsConfigurationError):
                     self.sponsor.has_perm(code, attachment)
-                for call in (lambda: set(Attachment.objects.permitted(self.delegate, code)), lambda: set(Attachment.objects.permitted(self.delegate, change)), lambda: self.delegate.get_all_permissions(attachment), lambda: set(attachment.get_permitted_users(change)), lambda: render_configured_policy(handle)):
+                for call in (lambda: set(Attachment.objects.permitted(self.delegate, code)), lambda: set(Attachment.objects.permitted(self.delegate, change)), lambda: self.delegate.get_all_permissions(attachment), lambda: set(attachment.get_permitted_users(change)), lambda: render_configured_lockfile(handle)):
                     with self.assertRaises(TrustsConfigurationError):
                         call()

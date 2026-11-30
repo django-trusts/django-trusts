@@ -1,4 +1,4 @@
-"""Fail-closed policy-lock SQL line breaks (issue #291)."""
+"""Fail-closed lockfile SQL line breaks (issue #291)."""
 
 
 from django.test import SimpleTestCase

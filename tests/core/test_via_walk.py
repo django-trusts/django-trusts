@@ -22,7 +22,7 @@ from tests.support import (
     built_catalog,
     compiler,
     published_class_catalog,
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content,
 )
 from trusts.backends import TrustModelBackendMixin
@@ -724,7 +724,7 @@ class ViaWalkTest(TransactionTestCase):
 
     def test_lockfile_records_the_bound(self):
         handle = self._open('lock', ('team__subgroups', 4))
-        text = render_configured_policy(handle).decode()
+        text = render_configured_lockfile(handle).decode()
         self.assertIn('$via_bound', text)
         self.assertIn('via:', text)
         self.assertIn('__via_team__subgroups_C_4', text)

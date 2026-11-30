@@ -10,9 +10,9 @@ permissions:
 
 env:
   # django-trusts-zero #62. User-first permitted. #378 is repinned after #379 lands.
-  COMPANION_ZERO_SHA: cdb7532e7957a1958ea48a825ccdbc87a1f2a26b
+  COMPANION_ZERO_SHA: df3f50ba59521ae2a54b9635eaa916ed925c469f
   # django-trusts-gh-permissions #62. User-first permitted.
-  COMPANION_GH_SHA: 8552389be7f1fb69c658bf1cb3f18f3c0336fa1f
+  COMPANION_GH_SHA: fddc6c92ba22c7b12b28c00edafbae37dd1cd15f
 
 jobs:
   tests:

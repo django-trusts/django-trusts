@@ -1,7 +1,7 @@
-"""Internal line breaks for policy-lock SQL.
+"""Internal line breaks for lockfile SQL.
 
 The formatter accepts only tokens that Django's SQLite, PostgreSQL, and
-MySQL compilers and ``along=`` SQL emit for policy queries. Anything else
+MySQL compilers and ``along=`` SQL emit for lockfile queries. Anything else
 raises. Breaks are inserted only between accepted tokens. The formatted
 text must tokenize back to that same stream. No formatter library is
 involved. Schema version 1 is unchanged.

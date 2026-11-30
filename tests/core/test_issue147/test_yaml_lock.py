@@ -32,7 +32,7 @@ from trusts.inspect.yaml import (
     LockfileYamlDumper,
     dump_lockfile_yaml,
 )
-from tests.support import render_configured_policy
+from tests.support import render_configured_lockfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -209,17 +209,17 @@ class LockfileYamlCodecTest(SimpleTestCase):
             self.assertEqual(result.stdout, baseline)
 
 
-class PolicyCompositionTest(SimpleTestCase):
+class LockfileCompositionTest(SimpleTestCase):
     def test_renderer_does_not_replace_sqlcompiler_execute_sql(self):
         from django.db.models.sql.compiler import SQLCompiler
 
-        import trusts.inspect.snapshot as policy_lock
+        import trusts.inspect.snapshot as lockfile_mod
 
         self.assertIsNone(importlib.util.find_spec('trusts.policy_composition'))
         self.assertIsNone(importlib.util.find_spec(
             'tests.core.test_issue147.composition_evidence',
         ))
-        source = Path(policy_lock.__file__).read_text(encoding='utf-8')
+        source = Path(lockfile_mod.__file__).read_text(encoding='utf-8')
         self.assertNotIn('SQLCompiler.execute_sql', source)
         original = SQLCompiler.execute_sql
         samples = []
@@ -234,7 +234,7 @@ class PolicyCompositionTest(SimpleTestCase):
         watcher = threading.Thread(target=watch)
         watcher.start()
         try:
-            payload = render_configured_policy(*self._handles())
+            payload = render_configured_lockfile(*self._handles())
         finally:
             stop.set()
             watcher.join()
@@ -261,11 +261,11 @@ class PolicyCompositionTest(SimpleTestCase):
         return [_document_handle(), or_handle]
 
     def test_lockfile_composition_matches_golden(self):
-        payload = render_configured_policy(*self._handles())
+        payload = render_configured_lockfile(*self._handles())
         self.assertEqual(
             golden_lock_bytes(payload), golden_lock_bytes(GOLDEN_COMPOSITION),
         )
-        self.assertEqual(payload, render_configured_policy(*self._handles()))
+        self.assertEqual(payload, render_configured_lockfile(*self._handles()))
         document = yaml.safe_load(payload)
         self.assertEqual(document['schema_version'], 1)
         self.assertNotIn('lockfile', document)
@@ -319,7 +319,7 @@ class PolicyCompositionTest(SimpleTestCase):
         self.assertNotIn('named_filters', combined)
 
     def test_document_lockfile_includes_content_sql(self):
-        payload = render_configured_policy(_document_handle())
+        payload = render_configured_lockfile(_document_handle())
         self.assertEqual(
             golden_lock_bytes(payload), golden_lock_bytes(GOLDEN_DOCUMENT),
         )
@@ -354,7 +354,7 @@ class PolicyCompositionTest(SimpleTestCase):
             content='document',
         )
         document = yaml.safe_load(
-            render_configured_policy(handle),
+            render_configured_lockfile(handle),
         )
         content = document['backends'][0]['contents'][0]
         trust = content['trusts'][0]
@@ -378,5 +378,5 @@ class PolicyCompositionTest(SimpleTestCase):
             content='document',
         )
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            render_configured_policy(handle)
+            render_configured_lockfile(handle)
         self.assertIn('one user model', str(ctx.exception))

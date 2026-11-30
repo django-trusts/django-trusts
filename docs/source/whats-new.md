@@ -24,7 +24,7 @@ log.
   [migration record](migrates.md#superuser-bypass-273).
 
 - **Bounded `along=` reachability.** Object, queryset, users-from-content,
-  policy-output, and delegation inquiries support bounded `along=` on the
+  lockfile output, and delegation inquiries support bounded `along=` on the
   documented databases. See the [user guide](index.rst) and [#286].
 
 - **Bounded user walks.** `via=` reaches users through a relationship.
@@ -33,7 +33,7 @@ log.
 
 - **Permitted content follows `along=`.** `filter_by_permitted_content` uses the
   same bounded walk and the same one-level delegation as the object
-  check. Policy output includes that statement. See the
+  check. The lockfile includes that statement. See the
   [user guide](index.rst) and [#304].
 
 - **Delegated authority.** `register(delegate=..., sponsor=...)` lets an actor
@@ -61,7 +61,7 @@ log.
   zero or more to-one hops. See the [user guide](index.rst) and [#264].
 
 - **Permission content-type isolation.** A Django `auth.Permission` now
-  grants only on content with the same Django content type; crossed
+  permits only content with the same Django content type; crossed
   permission/object pairs deny. See the [migration record](migrates.md#permission-content-type-must-match-the-object-267)
   and [#269].
 

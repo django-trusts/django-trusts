@@ -24,7 +24,7 @@ from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from trusts.decorators import permission_required
 from trusts.models import PermittedManager, PermittedUsersManagerMixin, PermittedUsersMixin
-from tests.support import render_configured_policy, built_catalog, compiler
+from tests.support import render_configured_lockfile, built_catalog, compiler
 
 
 class _ListedBackend(TrustModelBackendMixin, ModelBackend):
@@ -280,7 +280,7 @@ class ContentTypeMismatchMatrixTest(TransactionTestCase):
             self.assertEqual(list(self.Organization.objects.permitted(root, self.read)), [])
 
     def test_lockfile_requires_the_protected_models_content_type(self):
-        document = yaml.safe_load(render_configured_policy(self.handle))
+        document = yaml.safe_load(render_configured_lockfile(self.handle))
         by_model = {row['model']: row for row in document['backends'][0]['contents']}
         org = by_model['trusts_tests.Organization']
         repo = by_model['trusts_tests.Repository']
@@ -387,7 +387,7 @@ class PermissionTerminalIdentityTest(TransactionTestCase):
         self.assertTrue(built_catalog(registry).has_permission(self.owner, self.repo, operation))
         registry.path = 'tests.core.issue267-operation'
         handle = registry
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         for content in document['backends'][0]['contents']:
             self.assertNotIn('django_content_type', content['has_perm']['sql'])
 
@@ -408,7 +408,7 @@ class PermissionTerminalIdentityTest(TransactionTestCase):
         self.assertTrue(built_catalog(registry).has_permission(self.owner, self.repo, org_permit))
         registry.path = 'tests.core.issue267-typed'
         handle = registry
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         for content in document['backends'][0]['contents']:
             self.assertNotIn('django_content_type', content['has_perm']['sql'])
 

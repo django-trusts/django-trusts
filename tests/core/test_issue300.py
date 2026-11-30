@@ -22,7 +22,7 @@ from trusts.plan.walk import _render_reach_sql
 from trusts.errors import TrustsConfigurationError
 from trusts.plan.contents import granted
 from trusts.plan.users import _trusts_eligibility_q
-from tests.support import render_configured_policy, built_catalog, compiler
+from tests.support import render_configured_lockfile, built_catalog, compiler
 from django.contrib.auth import get_user_model
 
 
@@ -45,7 +45,7 @@ def _lockfile_constant(token):
 
 
 def _document_rows():
-    document = yaml.safe_load(render_configured_policy(_document_handle()))
+    document = yaml.safe_load(render_configured_lockfile(_document_handle()))
     return document['backends'][0]['contents'][0]
 
 def _repeat_count(params):
@@ -305,7 +305,7 @@ class Issue300ShapeFallbackTest(TestCase):
         self.assertNotIn(outsider, list(returned))
         self.assertEqual(returned.exists(), plain_bound.exists())
 
-    def test_unexpected_shape_records_the_plain_policy_sql(self):
+    def test_unexpected_shape_records_the_plain_lockfile_sql(self):
         with override_settings(TRUSTS_SQL_BIND_ONCE=False):
             plain = _document_rows()
         old = Query.combined_queries
@@ -470,16 +470,16 @@ class Issue300AlongRetargetFallbackTest(TransactionTestCase):
                     plain_rows = list(plain)
                     plain_sql = plain.query.sql_with_params()
                     plain_has = built_catalog(handle).has_perm(user, '%s.%s' % (permission.content_type.app_label, permission.codename), node)
-                    plain_doc = yaml.safe_load(render_configured_policy(handle))
+                    plain_doc = yaml.safe_load(render_configured_lockfile(handle))
                 bind_once_module._warned = False
                 with self.assertLogs('trusts', level='WARNING') as logs:
                     bound = built_catalog(handle).filter_permitted(candidates, user, permission)
                     bound_rows = list(bound)
                     bound_sql = bound.query.sql_with_params()
                     bound_has = built_catalog(handle).has_perm(user, '%s.%s' % (permission.content_type.app_label, permission.codename), node)
-                    bound_doc = yaml.safe_load(render_configured_policy(handle))
+                    bound_doc = yaml.safe_load(render_configured_lockfile(handle))
                     list(built_catalog(handle).filter_permitted(candidates, user, permission))
-                    render_configured_policy(handle)
+                    render_configured_lockfile(handle)
             self.assertEqual(len(logs.records), 1)
             message = logs.records[0].getMessage()
             self.assertIn('TrustsConfigurationError', message)
@@ -535,7 +535,7 @@ class Issue300ManagerAnnotationTest(SimpleTestCase):
                     handle = compiler(path='documents.backends.ReviewBackend')
                     handle.register(trust=ReviewGrant, user='user', permission='permission', content='document')
                     handle.add_named_filter(ReviewDocument, 'published', _published)
-                    document = yaml.safe_load(render_configured_policy(handle))
+                    document = yaml.safe_load(render_configured_lockfile(handle))
                     content = document['backends'][0]['contents'][0]
                     permitted = content['permitted']
                     named = content['named_filters'][0]

@@ -15,7 +15,7 @@ permission enumeration, and view guards.
 This makes the supported policy surface inspectable; it does not make an
 application secure by itself. The application still owns authentication,
 models, constraints, write paths, migrations, workflows, deployment settings,
-and every authorization backend installed beside django-trusts.
+and every authentication backend installed beside django-trusts.
 
 ## Installation and dependencies
 
@@ -155,8 +155,8 @@ normalized expression data and retains no callable. A two-argument builder on
 an ordinary registration, or any unsupported arity, is a configuration error.
 
 Inputs and configuration are validated before any override. Invalid input
-is denied even for a user the override would grant. An override cannot turn a
-permission for another content type into a grant or bypass content identity
+is denied even for a user the override would permit. An override cannot turn a
+permission for another content type into a permitted result or bypass content identity
 and candidate-existence checks, including those enforced in SQL.
 
 For a valid inquiry by actor `u`, content `c`, and permission `p`,
@@ -291,7 +291,7 @@ registration, replacement, removal, and per-inquiry skip options.
 
 Django's `PermissionsMixin.has_perm()` allows an active superuser before
 consulting authentication backends. Trusts does not change that shortcut.
-Trusts inquiries and lockfile have no implicit superuser grant, including
+Trusts inquiries and lockfile do not permit a superuser implicitly, including
 `permission_required`. Django's stock `has_perm()` and permission-enumeration
 methods do not forward Trusts-specific skip keywords; use a Trusts inquiry API
 when a skip is needed.
@@ -331,8 +331,8 @@ registry.set_user_condition(
 This condition is not installed by default. `skip_superuser` skips the override,
 not this condition.
 
-For ordinary users, Django grants when any configured authentication backend
-grants. Trusts cannot revoke authorization supplied by another backend. Audit
+For ordinary users, Django permits when any configured authentication backend
+permits. Trusts cannot revoke authorization supplied by another backend. Audit
 every configured backend for object-permission behavior; do not rely on a
 rejecting Trusts branch as a global deny.
 
@@ -567,7 +567,7 @@ prove:
 - that the inspection renderer matches production; or
 - that a code and lockfile change is safe merely because they match.
 
-Django still grants when any configured authentication backend grants. An
+Django still permits when any configured authentication backend permits. An
 active superuser remains globally authorized in `PermissionsMixin.has_perm()`
 before backends run. Lockfile equality is a change-control aid, not a security
 proof.

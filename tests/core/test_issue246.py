@@ -18,7 +18,7 @@ from django.test import SimpleTestCase, TransactionTestCase
 from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content as filter_by_permitted_content,
     listed_relationship,
     bound_handle,
@@ -350,8 +350,8 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
         group_only.register(trust=self.GroupPaperGrant, user='group__user', group='group', content='paper')
         direct_only = _handle(path='tests.core.issue246-policy-direct')
         direct_only.register(trust=self.DirectPaperGrant, user='user', permission='permission', content='paper')
-        grouped = yaml.safe_load(render_configured_policy(group_only))
-        direct = yaml.safe_load(render_configured_policy(direct_only))
+        grouped = yaml.safe_load(render_configured_lockfile(group_only))
+        direct = yaml.safe_load(render_configured_lockfile(direct_only))
         group_content = grouped['backends'][0]['contents'][0]
         direct_content = direct['backends'][0]['contents'][0]
         group_trust = group_content['trusts'][0]
@@ -363,7 +363,7 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
         for key in ('permitted', 'has_perm', 'get_all_permissions', 'get_group_permissions'):
             self.assertIn('auth_group_permissions', group_content[key]['sql'])
         self.assertNotIn('auth_group_permissions', direct_content['has_perm']['sql'])
-        mixed = yaml.safe_load(render_configured_policy(self.handle))
+        mixed = yaml.safe_load(render_configured_lockfile(self.handle))
         mixed_content = mixed['backends'][0]['contents'][0]
         group_sql = mixed_content['get_group_permissions']['sql']
         all_sql = mixed_content['get_all_permissions']['sql']
@@ -500,7 +500,7 @@ class GroupPermissionCeilingJoinTest(TransactionTestCase):
                 self.assertEqual(self._permission_codes(catalog.permissions_for(self.alice, target)), {self.read_code})
 
     def test_lockfile_shares_one_group_permissions_alias(self):
-        document = yaml.safe_load(render_configured_policy(self.handle))
+        document = yaml.safe_load(render_configured_lockfile(self.handle))
         content = document['backends'][0]['contents'][0]
         for key in ('permitted', 'has_perm', 'get_all_permissions', 'get_group_permissions'):
             sql = content[key]['sql']

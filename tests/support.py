@@ -274,8 +274,8 @@ def restore_config_catalogs(saved):
         write_catalog(config, catalog)
 
 
-def render_configured_policy(*subjects):
-    """Publish registries and render lockfile through the listed catalogs."""
+def render_configured_lockfile(*subjects):
+    """Publish registries and render the lockfile through the listed catalogs."""
 
     with listed_relationship(subjects):
         return render_lockfile()
@@ -283,7 +283,7 @@ def render_configured_policy(*subjects):
 
 @contextmanager
 def published_subjects(subjects):
-    """Store these objects as the catalogs the policy walk lists."""
+    """Store these objects as the catalogs the lockfile walk lists."""
 
     with _publish_built(tuple(subjects)):
         yield

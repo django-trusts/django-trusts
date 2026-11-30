@@ -29,7 +29,7 @@ from tests.myapp.models import Document, DocumentGrant
 
 from trusts.errors import TrustsConfigurationError
 from trusts.models import PermittedManager, PermittedUsersManagerMixin, PermittedUsersMixin
-from tests.support import render_configured_policy, built_catalog, compiler
+from tests.support import render_configured_lockfile, built_catalog, compiler
 
 HOST = 'tests.kernel_host.backends.HostTrustModelBackend'
 MODEL_BACKEND = 'django.contrib.auth.backends.ModelBackend'
@@ -226,7 +226,7 @@ def _handle(registry):
 class Issue255LockfileTest(SimpleTestCase):
 
     def test_lockfile_adds_reverse_predicate_with_content_and_permission_binds(self):
-        document = yaml.safe_load(render_configured_policy(_document_handle()))
+        document = yaml.safe_load(render_configured_lockfile(_document_handle()))
         row = document['backends'][0]['contents'][0]['get_permitted_users']
         self.assertEqual(list(row), ['params', 'sql'])
         self.assertIn('$content.id', row['params'])
@@ -254,7 +254,7 @@ class Issue255LockfileTest(SimpleTestCase):
         folder = Folder(pk=1)
         queryset = built_catalog(handle).permitted_users(folder, Permission(pk=1))
         self.assertIn('WITH RECURSIVE', str(queryset.query))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         content = document['backends'][0]['contents'][0]
         first, second = content['trusts']
         self.assertEqual(first['id'], 'documents__FolderGrant__folder__along_folder__parent_S_2')
@@ -345,7 +345,7 @@ class Issue255LockfileTest(SimpleTestCase):
         self.assertNotEqual(record.content_target, UuidNode._meta.pk.attname)
         self.assertEqual(record.along.walk_ident, 'ident')
         self.assertEqual(record.along.ident_family, 'uuid')
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         self.assertEqual(document['schema_version'], 1)
         reverse = document['backends'][0]['contents'][0]['get_permitted_users']
         self.assertIn('WITH RECURSIVE', reverse['sql'])
@@ -359,7 +359,7 @@ class Issue255LockfileTest(SimpleTestCase):
     def test_content_pk_literal_stays_const_beside_an_along_reverse(self):
         handle = _export_handle('documents.backends.LiteralFolderBackend')
         handle.register(trust=FolderGrant, user='user', permission='permission', content='folder', along=('folder__parent', 2))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         reverse = document['backends'][0]['contents'][0]['get_permitted_users']
         self.assertIn('$content.id', reverse['params'])
         self.assertFalse(any((param.endswith('=5') for param in reverse['params'])))
@@ -908,7 +908,7 @@ def _reverse_agrees(test, handle, content, perm, candidates):
     return found
 
 def _assert_along_lock(test, handle, specs, *, group=False):
-    document = yaml.safe_load(render_configured_policy(handle))
+    document = yaml.safe_load(render_configured_lockfile(handle))
     test.assertEqual(document['schema_version'], 1)
     content = document['backends'][0]['contents'][0]
     trusts = content['trusts']

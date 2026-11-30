@@ -2,7 +2,7 @@
 
 The app config holds one state object per key. ``get_registry()`` is
 how an application registers. Each listed backend answers from that
-state's catalog only. A miss returns nothing. Callers OR the grant
+state's catalog only. A miss returns nothing. Callers OR the permitted
 ``Q`` objects.
 """
 
@@ -192,7 +192,7 @@ class TrustModelBackendMixin(object):
         return catalog.has_perm(user_obj, permext, obj, **skip_flags)
 
     def get_all_permissions(self, user_obj, obj=None, **skip_flags):
-        """Permissions this catalog grants on the object."""
+        """Permissions this catalog permits on the object."""
         if obj is None or not isinstance(obj, (QuerySet, Model)):
             return set()
         catalog = self._catalog()
@@ -201,7 +201,7 @@ class TrustModelBackendMixin(object):
         return catalog.get_all_permissions(user_obj, obj, **skip_flags)
 
     def get_group_permissions(self, user_obj, obj=None, **skip_flags):
-        """Group permissions this catalog grants on the object."""
+        """Group permissions this catalog permits on the object."""
         if obj is None or not isinstance(obj, (QuerySet, Model)):
             return set()
         catalog = self._catalog()
@@ -224,7 +224,7 @@ class TrustModelBackendMixin(object):
         )
 
     def complete_grant_q(self, subject, user, permission, *, skipped=()):
-        """Complete grant for this backend's row filter."""
+        """Permitted predicate for this backend's complete row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
@@ -233,7 +233,7 @@ class TrustModelBackendMixin(object):
 
     def permitted_grant_q(self, subject, user, permission, *, skipped=(),
                           conditions=(), binding=None, api=None):
-        """Grant for a permitted-row filter."""
+        """Permitted predicate for a permitted-row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
@@ -350,7 +350,7 @@ def trusts_backends(backend=None):
 
 def filter_listed(queryset, user, *, ask, backend=None,
                   skip_flags, require_user=True, extra_q=None):
-    """OR each listed backend's own grant and bind ``AUTH_USER_MODEL``.
+    """OR each listed backend's own permitted predicate and bind ``AUTH_USER_MODEL``.
 
     A ``skip_<name>`` keyword is checked against the catalog being
     asked. A catalog that does not own the selected names contributes

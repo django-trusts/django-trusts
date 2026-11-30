@@ -17,7 +17,7 @@ from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
 from trusts.backends import compile_permitted_users
 from trusts.models import PermittedManager, PermittedQuerySet, PermittedUsersMixin
-from tests.support import render_configured_policy, built_catalog, compiler
+from tests.support import render_configured_lockfile, built_catalog, compiler
 
 
 def _handle(path='tests.core.issue266'):
@@ -253,11 +253,11 @@ class ReverseOneToOneDelegationQueryTest(TransactionTestCase):
             self.assertEqual(list(self.Repository.objects.permitted(self.delegate, self.read)), [])
             self.assertNotIn(self.delegate, set(self.repository.get_permitted_users(self.read)))
 
-    def test_enumeration_and_policy_lock_agree(self):
+    def test_enumeration_and_lockfile_agree(self):
         with _listed(self.handle):
             self.assertIn(self.code, self.delegate.get_all_permissions(self.repository))
             self.assertNotIn(self.code, self.delegate_without_personal_org.get_all_permissions(self.repository))
-        document = yaml.safe_load(render_configured_policy(self.handle))
+        document = yaml.safe_load(render_configured_lockfile(self.handle))
         content = document['backends'][0]['contents'][0]
         delegation = content['delegations'][0]
         self.assertEqual(delegation['content']['path'], 'sponsor__personal_organization_issue266_query__repositories')
@@ -470,7 +470,7 @@ class TwoRootDelegationTest(TransactionTestCase):
             self.assertEqual(list(self.Repository.objects.permitted(self.delegate, self.read)), [])
             self.assertNotIn(self.delegate, set(self.own.get_permitted_users(self.read)))
 
-    def test_enumeration_and_policy_lock_have_one_branch_per_root(self):
+    def test_enumeration_and_lockfile_have_one_branch_per_root(self):
         self._approved_row(self.foreign, self.delegate, self.sponsor, self.sponsor)
         with _listed(self.handle):
             self.assertIn(self.code, self.delegate.get_all_permissions(self.own))
@@ -478,7 +478,7 @@ class TwoRootDelegationTest(TransactionTestCase):
             self.assertNotIn(self.code, self.delegate.get_all_permissions(self.sibling))
             self.assertEqual(set(self.own.get_permitted_users(self.read)), set())
             self.assertEqual(set(self.foreign.get_permitted_users(self.read)), set())
-        document = yaml.safe_load(render_configured_policy(self.handle))
+        document = yaml.safe_load(render_configured_lockfile(self.handle))
         by_model = {row['model']: row for row in document['backends'][0]['contents']}
         content = by_model[self.Repository._meta.label]
         delegations = content['delegations']
@@ -594,7 +594,7 @@ class OrdinaryReverseOneToOneGrantTest(TransactionTestCase):
             self.assertEqual(list(self.Repository.objects.permitted(bare, self.read)), [])
 
     def test_lockfile_uses_the_prefix_and_has_no_delegation(self):
-        document = yaml.safe_load(render_configured_policy(self.handle))
+        document = yaml.safe_load(render_configured_lockfile(self.handle))
         content = document['backends'][0]['contents'][0]
         trust = content['trusts'][0]
         self.assertEqual(trust['root'], self.ProfileGrant._meta.label)
@@ -821,7 +821,7 @@ class DelegatedAuthorityLiveTest(TestCase):
         handle = _handle('tests.core.issue266.policy')
         handle.register(trust=DocumentGrant, user='user', permission='permission', content='document')
         handle.register(trust=DocumentDelegation, delegate='delegate', sponsor='sponsor', content='document', condition=lambda relationship, permission: relationship.allowed_permissions.contains(permission))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         content = document['backends'][0]['contents'][0]
         delegation = content['delegations'][0]
         self.assertEqual(delegation['delegate']['path'], 'delegate')

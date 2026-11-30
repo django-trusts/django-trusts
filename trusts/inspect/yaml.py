@@ -50,7 +50,7 @@ _FLOW_SEQ_KEYS = frozenset(('params',))
 
 
 class LockfileYamlError(ValueError):
-    """The document cannot be spelled as canonical policy YAML."""
+    """The document cannot be spelled as canonical lockfile YAML."""
 
 
 class _PlainKey(str):

@@ -2,7 +2,7 @@
 """Matrix B: django-trusts 1.0.0rc1 + exact Zero candidate.
 
 Requires ZERO_CHECKOUT (django-trusts-zero at the exact Zero candidate
-``cdb7532e7957a1958ea48a825ccdbc87a1f2a26b``) and an
+``df3f50ba59521ae2a54b9635eaa916ed925c469f``) and an
 installed pair.
 Django is configured here so the kernel tests.settings host is not used.
 """

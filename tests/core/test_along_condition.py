@@ -18,7 +18,7 @@ from tests.support import (
     built_catalog,
     compiler,
     published_class_catalog,
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content,
 )
 from trusts.backends import TrustModelBackendMixin
@@ -396,7 +396,7 @@ class AlongConditionTest(TransactionTestCase):
         handle = self._open('policy', (
             lambda t: t.node.inherits & t.node.parent, 4,
         ))
-        text = render_configured_policy(handle).decode()
+        text = render_configured_lockfile(handle).decode()
         self.assertIn('WITH RECURSIVE', text)
         self.assertIn('inherits', text)
         self.assertIn('condition: "inherits"', text)
@@ -1235,7 +1235,7 @@ class MembershipIdentityTest(TransactionTestCase):
                 ).values_list('pk', flat=True))
             self.assertIn(self.alice.pk, holders)
             self.assertNotIn(self.cara.pk, holders)
-        text = render_configured_policy(delegated).decode()
+        text = render_configured_lockfile(delegated).decode()
         self.assertIn('mem_tag', text)
         self.assertIn('tag_key', text)
         self.nodes['B'].tags_far.add(self.wanted)
@@ -1348,7 +1348,7 @@ class MembershipIdentityTest(TransactionTestCase):
                     self.assertIn(self.alice.pk, holders)
                     self.assertEqual(self.cara.pk in holders, positive)
                     if kind == 'parent-owner' and positive:
-                        text = render_configured_policy(delegated).decode()
+                        text = render_configured_lockfile(delegated).decode()
                         self.assertIn('owner_name', text)
                         self.assertIn(User._meta.db_table, text)
 

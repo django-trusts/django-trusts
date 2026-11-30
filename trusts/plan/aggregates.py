@@ -79,7 +79,7 @@ def all_match(catalog, candidates, user, permission, *, kind='complete',
 class _ExistsQuery(object):
     """The exists statement ``bound_exists_query`` built for one instance.
 
-    Policy rendering compiles ``query``. Evaluating the object runs that
+    Lockfile rendering compiles ``query``. Evaluating the object runs that
     same statement and is true when a row is held.
     """
 

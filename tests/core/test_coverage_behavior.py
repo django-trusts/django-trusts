@@ -29,7 +29,7 @@ from tests.support import (
     built_catalog,
     compiler,
     published_class_catalog,
-    render_configured_policy,
+    render_configured_lockfile,
 )
 from trusts.backends import Recorder, TrustModelBackendMixin
 from trusts.compile.compilers import RegistrationListener
@@ -1301,7 +1301,7 @@ class LockfilePermissionTest(SimpleTestCase):
 
     def test_unreadable_parent_is_permission_denied(self):
         parent = Path(tempfile.mkdtemp(prefix='trusts-lock-'))
-        target = parent / 'policy.lock.yaml'
+        target = parent / 'trusts.lock.yaml'
         try:
             os.chmod(parent, 0)
             location = resolve_lockfile_path(override=str(target))
@@ -1315,7 +1315,7 @@ class LockfilePermissionTest(SimpleTestCase):
 
     def test_lock_paths_fail_closed_until_the_parent_is_a_directory(self):
         parent = Path(tempfile.mkdtemp(prefix='trusts-lock-'))
-        target = parent / 'policy.lock.yaml'
+        target = parent / 'trusts.lock.yaml'
         try:
             with self.assertRaises(TypeError):
                 write_lockfile('not-bytes', override=str(target))
@@ -1323,12 +1323,12 @@ class LockfilePermissionTest(SimpleTestCase):
                 with self.subTest(bad=bad):
                     with self.assertRaises(TrustsConfigurationError):
                         resolve_lockfile_path(override=bad)
-            missing = parent / 'absent' / 'policy.lock.yaml'
+            missing = parent / 'absent' / 'trusts.lock.yaml'
             with self.assertRaisesRegex(TrustsConfigurationError, 'missing'):
                 write_lockfile(b'lock: 1\n', override=str(missing))
             blocker = parent / 'not-a-dir'
             blocker.write_text('file')
-            nested = blocker / 'policy.lock.yaml'
+            nested = blocker / 'trusts.lock.yaml'
             with self.assertRaisesRegex(TrustsConfigurationError, 'not a directory'):
                 write_lockfile(b'lock: 1\n', override=str(nested))
             written = write_lockfile(b'lock: 1\n', override=str(target))
@@ -1380,7 +1380,7 @@ class LockfilePermissionTest(SimpleTestCase):
             with override_settings(TRUSTS_LOCKFILE=str(explicit)):
                 missing_file = check_lockfile(None)
             self.assertTrue(any('missing' in message.msg for message in missing_file))
-            explicit.write_bytes(b'not-the-policy\n')
+            explicit.write_bytes(b'not-the-lockfile\n')
             with override_settings(TRUSTS_LOCKFILE=str(explicit)):
                 drifted = check_lockfile(None)
             self.assertTrue(any('differ' in message.msg for message in drifted))
@@ -1637,7 +1637,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
         )
         self._agree(filled, self.alice, self.notes['ops'], True, name='filled')
         self._agree(filled, self.alice, self.notes['bare'], False, name='filled')
-        document = render_configured_policy(lowered)
+        document = render_configured_lockfile(lowered)
         self.assertIn(b'LOWER', document.upper())
 
     def test_membership_binds_and_a_missing_label_stays_unknown(self):
@@ -1720,11 +1720,11 @@ class NamedFilterAgreementTest(TransactionTestCase):
             handle, self.alice, self.notes['dangling'], False, name='desk_user',
         )
 
-    def test_a_title_filter_renders_to_policy_sql(self):
+    def test_a_title_filter_renders_to_lockfile_sql(self):
         handle = self._handle(
             'open', lambda user, permission, obj: obj.title == 'open',
         )
-        document = render_configured_policy(handle)
+        document = render_configured_lockfile(handle)
         self.assertIn(b'trusts_tests.Note', document)
         self.assertIn(b'title=\\"open\\"', document)
 
@@ -2259,7 +2259,7 @@ class NegatedFlagTest(TransactionTestCase):
                 ).values_list('pk', flat=True)),
                 {closed.pk},
             )
-        document = render_configured_policy(handle)
+        document = render_configured_lockfile(handle)
         self.assertIn(b'NOT', document)
         conditioned = compiler(path='tests.core.coverage-not-row')
         conditioned.register(
@@ -2273,7 +2273,7 @@ class NegatedFlagTest(TransactionTestCase):
         )):
             self.assertFalse(alice.has_perm(code, opened_row))
             self.assertTrue(alice.has_perm(code, closed))
-        locked = render_configured_policy(conditioned)
+        locked = render_configured_lockfile(conditioned)
         self.assertIn(b'not ', locked)
         from django.contrib.auth.models import Group
         unsaved = Group(name='cov-unsaved')
@@ -2393,7 +2393,7 @@ class PermissionCodenameMembershipTest(TransactionTestCase):
                     )),
                     {tagged.pk},
                 )
-            document = render_configured_policy(handle)
+            document = render_configured_lockfile(handle)
             self.assertIn(b'$permission.codename', document)
             self.assertIn(b'$permission.app_label', document)
             self.assertEqual(

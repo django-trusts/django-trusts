@@ -23,7 +23,7 @@ from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
 from trusts.models import PermittedManager, PermittedUsersManagerMixin, PermittedUsersMixin
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     listed_relationship,
     built_catalog,
     compiler,
@@ -480,9 +480,9 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
         self._assert_unique(self._authorized(handle, self.alice, self.add), [self.spec])
 
     def test_lockfile_describes_the_collection_without_a_group_leg(self):
-        org = yaml.safe_load(render_configured_policy(self.org_handle))
-        access = yaml.safe_load(render_configured_policy(self.access_handle))
-        classic = yaml.safe_load(render_configured_policy(self.classic))
+        org = yaml.safe_load(render_configured_lockfile(self.org_handle))
+        access = yaml.safe_load(render_configured_lockfile(self.access_handle))
+        classic = yaml.safe_load(render_configured_lockfile(self.classic))
         org_content = org['backends'][0]['contents'][0]
         access_content = access['backends'][0]['contents'][0]
         classic_content = classic['backends'][0]['contents'][0]

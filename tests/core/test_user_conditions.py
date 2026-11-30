@@ -12,7 +12,7 @@ from django.db import connection, models
 from django.http import HttpRequest
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import path, reverse
-from tests.support import render_configured_policy, configured_catalog, built_registries, built_catalog, compiler
+from tests.support import render_configured_lockfile, configured_catalog, built_registries, built_catalog, compiler
 from tests.core import KernelHostRequiredMixin
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
@@ -867,7 +867,7 @@ class StaffSurfaceTest(KernelHostRequiredMixin, TestCase):
 
     def test_lockfile_records_staff_and_the_override(self):
         handle = configured_catalog(DOCUMENT_BACKEND)
-        raw = render_configured_policy(self.registry)
+        raw = render_configured_lockfile(self.registry)
         self.assertIn(b'user.is_staff=True', raw)
         self.assertIn(b'user.is_superuser=True', raw)
         self.assertIn(b'skip_is_active=False', raw)
@@ -1045,7 +1045,7 @@ class SuperuserSurfaceTest(KernelHostRequiredMixin, TestCase):
         self.addCleanup(_restore_document_registry, config, original, sentinel, saved_catalog)
         handle = configured_catalog(DOCUMENT_BACKEND)
         self.assertIsNone(registry.compile().user_override)
-        raw = render_configured_policy(registry)
+        raw = render_configured_lockfile(registry)
         document = yaml.safe_load(raw)
         for content in document['backends'][0]['contents']:
             for row in content.values():
@@ -1069,7 +1069,7 @@ class SuperuserSurfaceTest(KernelHostRequiredMixin, TestCase):
         self.addCleanup(_restore_document_registry, config, original, sentinel, saved_catalog)
         handle = configured_catalog(DOCUMENT_BACKEND)
         self.assertEqual(registry.compile().user_override.name, 'superuser')
-        raw = render_configured_policy(registry)
+        raw = render_configured_lockfile(registry)
         self.assertIn(b'user.is_superuser=True', raw)
         where = str(self.doc.get_permitted_users(self.change).query)
         self.assertIn('is_superuser', where.split('WHERE', 1)[-1])

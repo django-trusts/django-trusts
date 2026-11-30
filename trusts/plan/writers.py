@@ -24,7 +24,7 @@ from trusts.plan.trivalent import (
 
 
 class _BoundMember(Value):
-    """Membership value the policy render can label.
+    """Membership value the lockfile render can label.
 
     ``.contains(permission.codename)`` is a request value, not a frozen
     literal. The export compiler reads ``bind`` off the compiled node.

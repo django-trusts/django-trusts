@@ -21,7 +21,7 @@ from django.test import TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext, isolate_apps
 from django.utils import timezone
 
-from tests.support import compiler, published_class_catalog, render_configured_policy
+from tests.support import compiler, published_class_catalog, render_configured_lockfile
 from trusts.backends import TrustModelBackendMixin
 from trusts.errors import PermissionConditionError
 from trusts.functions import Coalesce, Lower, Now
@@ -743,7 +743,7 @@ class FunctionAgreementTest(TransactionTestCase):
                 & (Coalesce(d.label, Value('OPEN')) == 'open')
             ),
         )
-        raw = render_configured_policy(factory)
+        raw = render_configured_lockfile(factory)
         text = raw.decode('utf-8')
         self.assertIn(_clock_token(), text.upper())
         self.assertIn('LOWER', text.upper())

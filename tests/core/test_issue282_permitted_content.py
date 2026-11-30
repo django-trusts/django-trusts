@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext, isolate_apps
 
 from tests.core.test_issue282 import _handle, _listed, _permission, _tables
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content as filter_by_permitted_content,
     built_catalog,
 )
@@ -71,7 +71,7 @@ def _assert_lock_matches_executed(test, handle, prefix_model, content_model):
     statement Django compiled.
     """
     document = yaml.safe_load(
-        render_configured_policy(handle),
+        render_configured_lockfile(handle),
     )
     test.assertEqual(document['schema_version'], 1)
     content = document['backends'][0]['contents'][0]

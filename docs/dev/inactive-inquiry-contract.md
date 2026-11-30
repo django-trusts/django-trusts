@@ -40,7 +40,7 @@ split and sized before implementation.
 | Delegate and sponsor eligibility | `_delegated_content_exists`, `_delegated_user_exists`, `_principal_eligibility_q` | Skip only built-in `is_active` checks when the flag is true; ordinary sponsor ceiling stays intact; actor's ordinary branch remains OR |
 | Named conditions | `trusts/conditions`, `_permitted`, backend/reverse overlays | An explicit `is_active` condition is not bypassed; queryable names retain their current AND/OR ownership |
 | Enforcement guards | `trusts/decorators.py` | No audit keyword; retain current guard, validation, and superuser behavior |
-| Policy export/check | `trusts/inspect/snapshot.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
+| Lockfile export/check | `trusts/inspect/snapshot.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
 | Django user methods | `PermissionsMixin` and async counterparts | No keyword forwarding; no monkey patch or required user-model substitution. Core currently has no Trusts-owned async inquiry APIs to extend |
 | Other backends/compilers and Zero | Consumer overrides and reverse hooks | Preserve external backend contracts; verify the exact Zero companion revision |
 
@@ -93,7 +93,7 @@ There are three directional change points, all controlled by the same flag:
 - sponsor eligibility in both directions is `_principal_eligibility_q` SQL;
 - reverse delegate eligibility comes from the Trusts-owned `_trusts_eligibility_q` branch.
 
-Default exporter SQL is also asymmetric: `policy_lock.py` adds no `is_active`
+Default exporter SQL is also asymmetric: `trusts/inspect/snapshot.py` adds no `is_active`
 condition of its own; the reverse locked queryset includes `is_active` checks,
 while ordinary forward/registry exports consume projections without that
 `is_active` check. Python actor checks are not automatically represented in SQL.

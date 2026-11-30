@@ -1,4 +1,4 @@
-"""Behavioral coverage for canonical policy YAML and lockfile failures.
+"""Behavioral coverage for canonical lockfile YAML and lockfile failures.
 
 Observable bytes, validation errors, and deterministic sentinels. These
 tests do not change the exporter.
@@ -33,7 +33,7 @@ from trusts.inspect.yaml import (
     dump_lockfile_yaml,
 )
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     render_published_subjects,
 )
 
@@ -197,13 +197,13 @@ class LockfileConfigurationTest(SimpleTestCase):
         databases['default']['ENGINE'] = ''
         with override_settings(DATABASES=databases):
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                render_configured_policy(_handle('documents.backends.One'))
+                render_configured_lockfile(_handle('documents.backends.One'))
         self.assertIn('no DATABASES ENGINE', str(ctx.exception))
 
         first = _handle('documents.backends.Same')
         second = _handle('documents.backends.Same')
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            render_configured_policy(first, second)
+            render_configured_lockfile(first, second)
         self.assertIn('duplicate backend paths', str(ctx.exception))
 
         class _MissingPath(object):
@@ -380,7 +380,7 @@ class LockfileSentinelTest(SimpleTestCase):
             content='document',
         )
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            render_configured_policy(handle)
+            render_configured_lockfile(handle)
         message = str(ctx.exception)
         self.assertIn('RejectDoc', message)
         self.assertIn('pk_value', message)
@@ -396,7 +396,7 @@ class LockfileSentinelTest(SimpleTestCase):
             content='document',
         )
         document = yaml.safe_load(
-            render_configured_policy(handle),
+            render_configured_lockfile(handle),
         )
         params = document['backends'][0]['contents'][0]['has_perm']['params']
         self.assertIn('$content.pk_value', params)
@@ -428,8 +428,8 @@ class LockfileFilterShapeTest(SimpleTestCase):
         handle.add_named_filter(ConstantDocument, 'owner', owner)
         handle.add_named_filter(ConstantDocument, 'username', username)
         handle.add_named_filter(ConstantDocument, 'differs', differs)
-        first = render_configured_policy(handle)
-        second = render_configured_policy(handle)
+        first = render_configured_lockfile(handle)
+        second = render_configured_lockfile(handle)
         self.assertEqual(first, second)
         document = yaml.safe_load(first)
         filters = {
@@ -462,8 +462,8 @@ class LockfileFilterShapeTest(SimpleTestCase):
             ConstantDocument, 'same_label',
             lambda user, permission, obj: obj.label == obj.label,
         )
-        same_bytes = render_configured_policy(same)
-        self.assertEqual(same_bytes, render_configured_policy(same))
+        same_bytes = render_configured_lockfile(same)
+        self.assertEqual(same_bytes, render_configured_lockfile(same))
         same_row = yaml.safe_load(same_bytes)['backends'][0]['contents'][0]
         same_filter = same_row['named_filters'][0]
         self.assertEqual(same_filter['params'], [])
@@ -512,7 +512,7 @@ class LockfileFilterShapeTest(SimpleTestCase):
             content='document',
         )
         document = yaml.safe_load(
-            render_configured_policy(handle),
+            render_configured_lockfile(handle),
         )
         content_row = document['backends'][0]['contents'][0]
         self.assertEqual(content_row['model'], 'documents.CodeDocument')
@@ -558,8 +558,8 @@ def _has_perm_content_token(name, field):
         permission='permission',
         content='document',
     )
-    first = render_configured_policy(handle)
-    second = render_configured_policy(handle)
+    first = render_configured_lockfile(handle)
+    second = render_configured_lockfile(handle)
     if first != second:
         raise AssertionError('sentinel render was not deterministic for %s' % name)
     document = yaml.safe_load(first)

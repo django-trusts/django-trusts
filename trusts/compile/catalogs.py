@@ -68,7 +68,7 @@ class Question(object):
     - ``permitted``: ``question(user, permission) -> QuerySet``
     - ``has_perm``: ``question(user, content, permission)`` returns the
       exists query runtime executes. The object is true when a row is
-      held and false when this catalog grants nothing.
+      held and false when this catalog permits nothing.
     - ``get_all_permissions`` / ``get_group_permissions``:
       ``question(user, content) -> QuerySet | ()``
     - ``get_permitted_users``: ``question(content, permission)``
@@ -395,10 +395,10 @@ class Catalog(object):
 
     def authorization_grant(self, candidates, user, model, permission,
                             conditions, binding, *, api, skipped=()):
-        """This catalog's grant predicate and whether it owned the names.
+        """This catalog's permitted predicate and whether it owned the names.
 
         ``(None, False)`` when this catalog does not participate. The
-        predicate is a ``Q`` when this catalog grants. ``owned`` is true
+        predicate is a ``Q`` when this catalog permits. ``owned`` is true
         when names were selected and this catalog registered every one.
         """
         if _auth_permission_plan(self, candidates, user) is None:
@@ -427,7 +427,7 @@ class Catalog(object):
         return part, False
 
     def complete_grant_q(self, candidates, user, permission, *, skipped=()):
-        """This catalog's complete grant predicate, or None when it grants nothing."""
+        """This catalog's complete permitted predicate, or None when it permits nothing."""
         return granted(
             self, candidates, user, permission,
             kind='complete', skipped=skipped,
@@ -572,7 +572,7 @@ class Catalog(object):
         """Exists query a saved-instance ``has_perm(code:name, object)`` runs.
 
         ``permission`` is a codename string or a permission row. ``code``
-        is one filter name. ``None`` when this catalog has no grant for
+        is one filter name. ``None`` when this catalog does not permit
         the condition.
         """
         denied, values = self._resolve_skipped(user, {})
@@ -746,7 +746,7 @@ def _condition_entry(catalog, model, code):
 
 
 def _apply_prepared(entry, model, user, perm, user_model):
-    """Bind the asking user and this call's grant. ``entry`` is ``(model, tree)``."""
+    """Bind the asking user and this call's permitted predicate. ``entry`` is ``(model, tree)``."""
     return compile_to_q(
         entry[1], model, user,
         perm.split(':', 1)[0] if isinstance(perm, str) else perm,
@@ -824,7 +824,7 @@ def assert_same_database(alias, models):
 
 def filter_catalogs(catalogs, queryset, user, *, ask, skip_flags,
                     require_user=True, extra_q=None, user_model=None):
-    """OR each listed catalog's grant and bind ``user_model``.
+    """OR each listed catalog's permitted predicate and bind ``user_model``.
 
     A catalog that rejects the inquiry contributes nothing. When every
     catalog rejects it, the result is empty.

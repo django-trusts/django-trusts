@@ -147,7 +147,7 @@ Named skip options select which registered user conditions and overrides to omit
 
 The result is Trusts' registered relationship-family projection. It does not
 call `user.has_perm()` per row and does not OR results from arbitrary Django
-authorization backends. Django has no general protocol through which a backend
+authentication backends. Django has no general protocol through which a backend
 can contribute a queryset condition.
 
 Authentication method does not change these semantics. A session, bearer
@@ -359,7 +359,7 @@ In this implementation snapshot, lockfile output included a
 with candidate-user, permission, content, and named-filter parameter roles
 represented in the generated lockfile. These are historical
 output details, not a format contract; see the
-[policy-output record](trusts-lockfile.rst). That recorded key is not the
+[lockfile record](trusts-lockfile.rst). That recorded key is not the
 optional manager method `User.objects.permitted(content, perm)`, and
 it is not the existing `permitted` operation, which means user-to-content.
 

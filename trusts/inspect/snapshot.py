@@ -171,7 +171,7 @@ def resolve_lockfile_database(override=None):
 
 
 def _installed_document(*, alias=None):
-    """Policy document for every configured Trusts backend.
+    """Lockfile for every configured Trusts backend.
 
     Each listed backend contributes its own catalog. Two backends that
     share one catalog contribute that catalog once. A backend with no
@@ -700,7 +700,7 @@ def _delegation_relation(record, role):
 
 
 def _lockfile_classifier_records(records, delegations, model):
-    """Ordinary records that classify policy-lock bind placeholders.
+    """Ordinary records that classify lockfile bind placeholders.
 
     A delegation-only content group has no permission terminal of its
     own. Sentinels come from this catalog's ordinary records. A
@@ -814,7 +814,7 @@ _COMPARISON_SIGNS = {
 
 
 class _LockfileConditionText(object):
-    """Render one stored predicate as a policy-lock condition line.
+    """Render one stored predicate as a lockfile condition line.
 
     Text stays here. Nested ``and`` inside ``and``, and ``or`` inside
     ``or``, print as one flat chain. Parentheses stay for mixed
@@ -951,7 +951,7 @@ def _dotless_id(*parts):
 
 
 def _along_mapping(along):
-    """Policy output for one walk, including a path condition when one is set."""
+    """Lockfile output for one walk, including a path condition when one is set."""
     mapping = {
         'path': '__'.join(along.path),
         'shape': along.shape,

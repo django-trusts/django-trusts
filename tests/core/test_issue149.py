@@ -11,7 +11,7 @@ from django.test import SimpleTestCase
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ZERO_CANDIDATE = 'cdb7532e7957a1958ea48a825ccdbc87a1f2a26b'
+ZERO_CANDIDATE = 'df3f50ba59521ae2a54b9635eaa916ed925c469f'
 STALE_ZERO_R5A = '462c83b59edfb51011b4373e8214b2daaab7f500'
 STALE_ZERO_38 = 'c7dc4f11f728ad3c4c22249e471daa4bf9849404'
 

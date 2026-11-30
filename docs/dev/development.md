@@ -93,10 +93,10 @@ fail-closed development surface. It requires no consumer migration entry, but
 applications using development lockfiles must deliberately regenerate and
 review them.
 
-## Inquiry surfaces
+## Permission checks
 
-Check a permission change against each surface that exists today. This list
-is acceptance evidence for review. It is not another public API.
+Check a permission change against each permission check that exists today.
+This list is acceptance evidence for review. It is not another public API.
 
 - `user.has_perm(permission, obj)` and the backend `has_perm`
 - `user.get_all_permissions(obj)` and `user.get_group_permissions(obj)`

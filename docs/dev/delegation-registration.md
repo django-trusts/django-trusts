@@ -246,7 +246,7 @@ delegation branch into one queryset statement for each inquiry. An
 application helper that loads a sponsor and calls `sponsor.has_perm()` is
 not an implementation of this contract. It bypasses the shared declarative
 plan, can import an outer permission shortcut, and cannot provide equivalent
-queryset, users-from-content inquiry, or policy-SQL behavior.
+queryset, users-from-content inquiry, or lockfile-SQL behavior.
 
 ## Separate prerequisites and policy decisions
 
@@ -277,7 +277,7 @@ The implementation and follow-ups must preserve this acceptance checklist:
 3. a stored non-ordinary relationship record shape;
 4. aggregate correlated compilation across applicable handles;
 5. exclusion of delegated records from both ordinary unions;
-6. forward, reverse, enumeration, queryset, and policy-SQL agreement tests;
+6. forward, reverse, enumeration, queryset, and lockfile-SQL agreement tests;
 7. a lockfile representation that exposes delegate, sponsor, content,
    condition, and correlated ordinary-authority composition;
 8. backend, content-model, permission-model, inactive delegate, inactive
