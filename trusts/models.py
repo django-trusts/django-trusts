@@ -45,7 +45,7 @@ class PermittedQuerySetMixin:
         ``AUTHENTICATION_BACKENDS`` order. A catalog that did not
         register this model, or that does not own every selected name,
         contributes nothing and does not raise. When none of them
-        contribute, the queryset is empty. Permitted predicates are OR'd. ``backend``
+        contribute, the queryset is empty. Matching permission paths are OR'd. ``backend``
         is one dotted path. There is no active-superuser shortcut.
         """
         if not isinstance(user, Model):

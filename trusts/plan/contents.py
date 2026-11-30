@@ -287,7 +287,7 @@ def _apply_checked_user(grant, plan, user, values, permission, content_identity,
 
 def permission_q(catalog, candidates, user, permission, *, kind='complete',
             permission_model=None, skipped=()):
-    """This relationship-family catalog's complete (or group) predicate.
+    """This relationship-family catalog's complete (or group) matching permission path.
 
     A valid compiler returning ``None`` is inapplicable. A user that is
     not a model instance returns ``None``. Compiler exceptions for a
@@ -309,7 +309,7 @@ def permission_q(catalog, candidates, user, permission, *, kind='complete',
 
 def _compile_permission_q(catalog, candidates, user, permission, *, kind='complete',
                      permission_model=None, skipped=()):
-    """Ordinary predicate and one-level delegated predicate for ``catalog``.
+    """Ordinary matching permission path and the one-level delegated path for ``catalog``.
 
     A delegation's sponsor rows are this catalog's ordinary records.
     """

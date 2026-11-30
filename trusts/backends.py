@@ -224,7 +224,7 @@ class TrustModelBackendMixin(object):
         )
 
     def complete_permission_q(self, subject, user, permission, *, skipped=()):
-        """Permitted predicate for this backend's complete row filter."""
+        """Matching permission path for this backend's complete row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
@@ -233,7 +233,7 @@ class TrustModelBackendMixin(object):
 
     def permitted_permission_q(self, subject, user, permission, *, skipped=(),
                           conditions=(), binding=None, api=None):
-        """Permitted predicate for a permitted-row filter."""
+        """Matching permission path for a permitted-row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
@@ -350,7 +350,7 @@ def trusts_backends(backend=None):
 
 def filter_listed(queryset, user, *, ask, backend=None,
                   skip_flags, require_user=True, extra_q=None):
-    """OR each listed backend's own permitted predicate and bind ``AUTH_USER_MODEL``.
+    """OR each listed backend's own matching permission path and bind ``AUTH_USER_MODEL``.
 
     A ``skip_<name>`` keyword is checked against the catalog being
     asked. A catalog that does not own the selected names contributes
