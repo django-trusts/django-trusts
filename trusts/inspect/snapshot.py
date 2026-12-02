@@ -196,7 +196,7 @@ def _installed_document(*, alias=None):
 
 
 def render_lockfile(*, alias=None):
-    """Return the schema-1 Trusts lockfile as UTF-8 encoded text.
+    """Return the schema-1 Trusts lockfile as UTF-8 encoded bytes.
 
     ``alias`` overrides ``TRUSTS_LOCKFILE_DATABASE`` for this call only.
     The document is ``_installed_document()`` for the configured backends.
