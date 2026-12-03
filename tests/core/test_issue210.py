@@ -112,7 +112,7 @@ class RegisterConditionOnceTest(TransactionTestCase):
             self.assertFalse(callable(record.condition))
             self.assertTrue(built_catalog(registry).has_permission(member, repo, read))
             list(built_catalog(registry).permissions_for(member, repo))
-            list(built_catalog(registry).filter_authorized(Repository.objects.all(), member, read))
+            list(built_catalog(registry).filter_permitted(Repository.objects.all(), member, read))
             self.assertEqual(builder.calls, 1)
 
 class RegisterConditionRejectPublicIRTest(TestCase):

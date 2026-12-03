@@ -868,7 +868,7 @@ def _content_walk_seed(walk, content):
         seed = qs.values(ident=F(walk.walk_ident)).distinct()
     query = seed.query.clone()
     query.subquery = True
-    # Policy SQL binds content.<target> only for this comparison.
+    # Lockfile SQL binds content.<target> only for this comparison.
     query.where.children[0].trusts_content_bind = True
     return query
 

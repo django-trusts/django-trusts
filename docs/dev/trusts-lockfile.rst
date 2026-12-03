@@ -1,5 +1,5 @@
-Permission policy in SQL
-========================
+Trusts lockfile
+===============
 
 .. note::
 
@@ -10,26 +10,26 @@ Permission policy in SQL
    This record has not been reviewed by a human for current accuracy.
 
 For current use, see the `setup guide
-<../source/index.rst#permission-policy-in-sql>`_. The `security audit
-<../source/security-audit.md#authorization-policy-sql-and-lockfile>`_ defines the
+<../source/index.rst#trusts-lockfile>`_. The `security audit
+<../source/security-audit.md#trusts-lockfile>`_ defines the
 inspection and change-detection purpose and its version/dependency boundary.
 
 Inspecting the generated SQL
 ----------------------------
 
-Render the finalized authorization policy without writing a lockfile:
+Render the finalized Trusts lockfile without writing a lockfile:
 
 .. code-block:: console
 
-   python manage.py trusts_policy_sql
+   python manage.py trusts_lockfile
 
-The command uses the database alias selected by ``TRUSTS_POLICY_DATABASE``, or
+The command uses the database alias selected by ``TRUSTS_LOCKFILE_DATABASE``, or
 Django's ``default`` alias when that setting is unset. Select another configured
 alias for one invocation with ``--database``:
 
 .. code-block:: console
 
-   python manage.py trusts_policy_sql --database policy_inspection
+   python manage.py trusts_lockfile --database lockfile_inspection
 
 The command writes YAML using the installed PyYAML writer. The selected Django
 database backend and driver determine SQL quoting, placeholders, operators, and
@@ -108,7 +108,7 @@ identify the related concrete model and comparison field.
 An explicit ``group=`` registration also records ``group``: the declared
 path, which ends at ``auth.Group``. Its ``permission`` relation is the
 compiler-owned step from that group to ``auth.Permission``. That content
-includes ``get_group_permissions`` next to the other permission inquiries.
+includes ``get_group_permissions`` next to the other permission checks.
 A ``permission=`` registration does not add either field. When
 ``permission=`` ends on a forward many-to-many collection, ``permission``
 records that path (for example ``permissions`` or ``team__permissions``),
@@ -116,7 +116,7 @@ records that path (for example ``permissions`` or ``team__permissions``),
 ``group`` and ``get_group_permissions`` for that registration.
 
 When the permission terminal's concrete model is ``auth.Permission``,
-each inquiry's grant also requires that row's ``app_label`` and ``model``
+each check's grant also requires that row's ``app_label`` and ``model``
 to be the protected model's content identity. Those two values stay
 bound parameters, written ``$content.app_label="..."`` and
 ``$content.model="..."``. A proxy model would use its
@@ -127,14 +127,14 @@ model. Regenerating the lockfile after this condition is present changes
 the SQL bytes for every ``auth.Permission`` grant.
 
 ``get_permitted_users`` is the reverse of ``permitted``: one saved content
-object and one permission, compiled to the users that backend can grant.
+object and one permission, compiled to the users that backend permits.
 The locked statement is that backend branch only. It carries the backend's
 registered user conditions, any user override, and the grant
 ``EXISTS``. It does not OR other authentication backends. The content primary
 key is the call input ``$content.<target>``. The permission row is the call
 input ``$permission.<target>``. The candidate
 user is the outer row. ``content.get_permitted_users(perm)`` and optional
-``User.objects.permitted(content, perm)`` share this one policy entry
+``User.objects.permitted(content, perm)`` share this one lockfile entry
 because they use the same compiler for users from content; the document does not duplicate
 their SQL. The lockfile key stays ``get_permitted_users``. For an ``Along``
 registration, the recursive query walks the inverse graph from the supplied
@@ -144,7 +144,7 @@ outside the recursive query. The locked reverse statement must therefore agree
 with the object check. An unsupported renderer or unrenderable
 recursive condition raises before a partial document is returned.
 
-A django-trusts backend issues one SQL statement for each permission inquiry.
+A django-trusts backend issues one SQL statement for each permission check.
 When more than one trust in that backend authorizes the same content model, the
 SQL combines those trusts with OR and each trust in the content row has
 ``or_group: true``. A sole trust omits ``or_group``.
@@ -153,7 +153,7 @@ A delegated trust exposes its normalized ``delegate``, ``sponsor``,
 ``content``, and condition relationships in the same content row.
 ``delegate`` and ``sponsor`` are one-line flow maps, the same spelling
 ``user`` and ``permission`` already use:
-``{path: "...", model: "...", target: "..."}``. Its inquiry
+``{path: "...", model: "...", target: "..."}``. Its check
 SQL remains one statement: the actor's ordinary branch is ORed with a
 correlated delegation ``EXISTS``. Inside that ``EXISTS``, the sponsor-grant query
 combines all applicable ordinary sponsor grants with OR. Reviewers should
@@ -169,17 +169,17 @@ ordinary grant's ``along=`` walk or exact match must reach that object.
 Backends remain independent. When more than one Trusts backend targets the same
 content model, the document records each backend separately.
 
-Permission inquiries and named filters
+Permission checks and named filters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Every permission inquiry row contains one SQL statement and its ordered
+Every permission check row contains one SQL statement and its ordered
 parameters. Named filters are listed in ``add_named_filter()`` order.
 
 User conditions and overrides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Registered user conditions appear in inquiry SQL and ordered ``params``.
-The optional override participates in permission inquiries;
+Registered user conditions appear in check SQL and ordered ``params``.
+The optional override participates in permission checks;
 ``get_group_permissions`` uses conditions and group grants without it. The lockfile does not add a
 parallel user-rule expression or a second statement for skipped rules. Every
 registered rule must compile completely to SQL over concrete user fields; a
@@ -334,32 +334,32 @@ After application registration is complete, write the lockfile:
 
 .. code-block:: console
 
-   python manage.py trusts_policy_sql --lock
+   python manage.py trusts_lockfile --lock
 
 The command writes the same bytes produced on stdout.
-``TRUSTS_POLICY_LOCKFILE`` selects the destination when configured and must be
+``TRUSTS_LOCKFILE`` selects the destination when configured and must be
 absolute. A relative explicit path is not joined to ``BASE_DIR`` or the process
 working directory and produces ``trusts.E009``. Otherwise, django-trusts uses
-``BASE_DIR / "trusts-policy.lock.yaml"`` when ``BASE_DIR`` is absolute. If
+``BASE_DIR / "trusts.lock.yaml"`` when ``BASE_DIR`` is absolute. If
 ``BASE_DIR`` is missing or relative, ``--lock`` fails and the conventional-file
 check remains inactive. Parent directories must already exist.
 
-Commit the lockfile with the application code that declares the policy. When a
-policy change is intentional, regenerate the file and review the declaration,
-permission-inquiry SQL, parameter roles, and lockfile diff together. A PyYAML or other
+Commit the lockfile with the application code that declares the permission rules. When a
+permission-rule change is intentional, regenerate the file and review the declaration,
+permission-check SQL, parameter roles, and lockfile diff together. A PyYAML or other
 dependency upgrade may change the generated bytes; rerun
-``python manage.py trusts_policy_sql --lock`` and review and commit any
+``python manage.py trusts_lockfile --lock`` and review and commit any
 intentional lockfile diff with the dependency change.
 
 Checking the lockfile
 ---------------------
 
 The Django model check ``trusts.E009`` enforces the lockfile when the
-conventional file exists or ``TRUSTS_POLICY_LOCKFILE`` is configured. It renders
-with ``TRUSTS_POLICY_DATABASE``, or ``default`` when unset, and compares the
+conventional file exists or ``TRUSTS_LOCKFILE`` is configured. It renders
+with ``TRUSTS_LOCKFILE_DATABASE``, or ``default`` when unset, and compares the
 generated bytes with the committed file.
 
-When the conventional file does not exist and ``TRUSTS_POLICY_LOCKFILE`` is not
+When the conventional file does not exist and ``TRUSTS_LOCKFILE`` is not
 configured, the check returns no error without resolving the database alias or
 rendering SQL. A configured path is explicit: a missing, unreadable, or
 byte-different file produces an error.
@@ -383,10 +383,10 @@ registration shape makes rendering fail rather than emitting a partial row.
 
 CI that executes runtime tests against several engines may still review one
 lockfile. Configure a dedicated inspection alias, set
-``TRUSTS_POLICY_DATABASE`` to that alias in application settings, and keep the
+``TRUSTS_LOCKFILE_DATABASE`` to that alias in application settings, and keep the
 same value in every CI job that renders or runs E009. For example, a MySQL
-``default`` runtime database and a SQLite ``policy`` inspection alias can share
-one committed SQLite lockfile: E009 follows ``policy``, not ``default``.
+``default`` runtime database and a SQLite ``lockfile`` inspection alias can share
+one committed SQLite lockfile: E009 follows ``lockfile``, not ``default``.
 Repeated renders through the selected alias must match the committed bytes.
 The runtime test database and the lockfile renderer are separate choices. If
 an application intentionally reviews several deployment dialects, it may
@@ -402,8 +402,8 @@ Reviewing changes
 -----------------
 
 Review changes to backend paths, content grouping, trust relationships,
-``or_group``, permission-inquiry SQL, named filters, parameter roles, identifiers, and
-``database.engine`` as changes to the authorization surface.
+``or_group``, permission-check SQL, named filters, parameter roles, identifiers, and
+``database.engine`` as changes to the permission-check API.
 
 Byte equality proves only that the current declarations and selected renderer
 produce the reviewed bytes. It does not prove compiler correctness, omitted
@@ -414,9 +414,9 @@ code-and-lockfile change merely because they match.
 Recommended workflow
 --------------------
 
-#. Declare or change the application's authorization policy.
-#. Run ``python manage.py trusts_policy_sql`` and inspect the SQL.
-#. Run ``python manage.py trusts_policy_sql --lock``.
+#. Declare or change the application's Trusts lockfile.
+#. Run ``python manage.py trusts_lockfile`` and inspect the SQL.
+#. Run ``python manage.py trusts_lockfile --lock``.
 #. Review the application and lockfile changes together.
 #. Commit both.
 #. Run ``python manage.py check`` in CI and before deployment.

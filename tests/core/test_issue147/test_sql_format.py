@@ -1,4 +1,4 @@
-"""Fail-closed policy-lock SQL line breaks (issue #291)."""
+"""Fail-closed lockfile SQL line breaks (issue #291)."""
 
 
 from django.test import SimpleTestCase
@@ -6,25 +6,25 @@ from django.test import SimpleTestCase
 from trusts.errors import TrustsConfigurationError
 from trusts.inspect.format import (
     _emit,
-    _format_policy_sql,
-    _tokenize_policy_sql,
+    _format_lockfile_sql,
+    _tokenize_lockfile_sql,
 )
 
 
 def _texts(sql):
-    return [text for text, _spaced in _tokenize_policy_sql(sql)]
+    return [text for text, _spaced in _tokenize_lockfile_sql(sql)]
 
 
 def _rejected(test, sql, token):
     with test.assertRaises(TrustsConfigurationError) as caught:
-        _format_policy_sql(sql)
+        _format_lockfile_sql(sql)
     message = str(caught.exception)
     test.assertIn(repr(token), message)
     test.assertIn(repr(sql), message)
     return message
 
 
-class PolicySqlFormatTest(SimpleTestCase):
+class LockfileFormatTest(SimpleTestCase):
     def test_breaks_are_between_tokens_and_byte_stable(self):
         raw = (
             'SELECT DISTINCT "t"."id" FROM "t" '
@@ -34,7 +34,7 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT "t"."id" FROM "t" WHERE NOT EXISTS('
             'SELECT %s AS "a" FROM "t" "U0" WHERE "U0"."id" = %s LIMIT 1)'
         )
-        formatted = _format_policy_sql(raw)
+        formatted = _format_lockfile_sql(raw)
         self.assertEqual(formatted, (
             'SELECT DISTINCT "t"."id"\n'
             'FROM "t"\n'
@@ -53,7 +53,7 @@ class PolicySqlFormatTest(SimpleTestCase):
             ')'
         ))
         self.assertEqual(_texts(raw), _texts(formatted))
-        self.assertEqual(formatted, _format_policy_sql(formatted))
+        self.assertEqual(formatted, _format_lockfile_sql(formatted))
         self.assertFalse(formatted.endswith('\n'))
 
     def test_with_recursive_and_cycle_stay_outside_quotes(self):
@@ -78,16 +78,16 @@ class PolicySqlFormatTest(SimpleTestCase):
             'JOIN "documents_folder" AS "s" '
             'ON "s"."id" = "gen"."ident"'
         )
-        formatted = _format_policy_sql(raw)
+        formatted = _format_lockfile_sql(raw)
         self.assertIn(
             'CYCLE "ident" SET "is_cycle" USING "path"', formatted,
         )
         self.assertIn('\n  UNION ALL\n', formatted)
         self.assertIn('\n  SELECT "seed_rows"."ident", 0\n', formatted)
         self.assertEqual(_texts(raw), _texts(formatted))
-        self.assertEqual(formatted, _format_policy_sql(formatted))
+        self.assertEqual(formatted, _format_lockfile_sql(formatted))
         exists = 'SELECT 1 FROM "t" WHERE EXISTS(SELECT 1) OR "t"."id" = %s'
-        formatted_exists = _format_policy_sql(exists)
+        formatted_exists = _format_lockfile_sql(exists)
         self.assertIn('\nWHERE\nEXISTS (\n', formatted_exists)
         self.assertIn('\n  OR "t"."id" = %s', formatted_exists)
         self.assertEqual(_texts(exists), _texts(formatted_exists))
@@ -97,21 +97,21 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT "FROM" FROM (SELECT \'AND OR FROM\' AS "FROM") AS "t" '
             'WHERE "FROM" = %s AND \'it\'\'s\' = %s'
         )
-        formatted = _format_policy_sql(raw)
+        formatted = _format_lockfile_sql(raw)
         self.assertIn('SELECT "FROM"\nFROM (', formatted)
         self.assertIn("SELECT 'AND OR FROM' AS \"FROM\"", formatted)
         self.assertIn("'it''s'", formatted)
         self.assertEqual(_texts(raw), _texts(formatted))
         backtick = 'SELECT `FROM` FROM `t` WHERE `a``b` = %s'
-        self.assertIn('`a``b`', _format_policy_sql(backtick))
-        self.assertEqual(_texts(backtick), _texts(_format_policy_sql(backtick)))
+        self.assertIn('`a``b`', _format_lockfile_sql(backtick))
+        self.assertEqual(_texts(backtick), _texts(_format_lockfile_sql(backtick)))
 
     def test_placeholders_numbers_comparisons_and_joins(self):
         clauses = (
             'SELECT "t"."id" FROM "t" GROUP BY "t"."id" '
             'HAVING "t"."id" = %s ORDER BY "t"."id" ASC LIMIT 1 OFFSET 0'
         )
-        self.assertEqual(_format_policy_sql(clauses), (
+        self.assertEqual(_format_lockfile_sql(clauses), (
             'SELECT "t"."id"\n'
             'FROM "t"\n'
             'GROUP BY "t"."id"\n'
@@ -126,7 +126,7 @@ class PolicySqlFormatTest(SimpleTestCase):
             'FULL OUTER JOIN "x" ON (1 = 1) '
             'RIGHT OUTER JOIN "y" ON (1 = 1)'
         )
-        formatted_joins = _format_policy_sql(joins)
+        formatted_joins = _format_lockfile_sql(joins)
         self.assertIn('\nCROSS JOIN "u"\n', formatted_joins)
         self.assertIn('\nNATURAL JOIN "v"\n', formatted_joins)
         self.assertIn('\nRIGHT JOIN "w"', formatted_joins)
@@ -136,32 +136,32 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT 1.5e+2, 10.25, 2e10 FROM "t" '
             'WHERE "a" > %s AND "a" >= ? AND "a" < %s AND "a" <= %s'
         )
-        formatted_numeric = _format_policy_sql(numeric)
+        formatted_numeric = _format_lockfile_sql(numeric)
         self.assertIn('1.5e+2', formatted_numeric)
         self.assertIn('?', formatted_numeric)
         self.assertEqual(_texts(numeric), _texts(formatted_numeric))
-        self.assertEqual(_format_policy_sql(''), '')
-        self.assertEqual(_format_policy_sql('   \n'), '')
-        self.assertEqual(_format_policy_sql('SELECT 1)'), 'SELECT 1)')
+        self.assertEqual(_format_lockfile_sql(''), '')
+        self.assertEqual(_format_lockfile_sql('   \n'), '')
+        self.assertEqual(_format_lockfile_sql('SELECT 1)'), 'SELECT 1)')
         ordered = 'SELECT "t"."id" FROM "t" ORDER BY "t"."id" DESC'
-        self.assertIn('\nORDER BY "t"."id" DESC', _format_policy_sql(ordered))
+        self.assertIn('\nORDER BY "t"."id" DESC', _format_lockfile_sql(ordered))
 
     def test_parenthesized_exists_opens_and_closes_on_one_line(self):
         raw = (
             'SELECT 1 WHERE ("t"."id" = %s AND (EXISTS('
             'SELECT %s AS "a" FROM "t" WHERE "t"."id" = %s LIMIT 1)))'
         )
-        formatted = _format_policy_sql(raw)
+        formatted = _format_lockfile_sql(raw)
         self.assertIn('\n    AND ( EXISTS (\n', formatted)
         self.assertIn('\n    ) ) )', formatted)
         self.assertNotIn('AND (\n', formatted)
         self.assertEqual(_texts(raw), _texts(formatted))
-        self.assertEqual(formatted, _format_policy_sql(formatted))
+        self.assertEqual(formatted, _format_lockfile_sql(formatted))
         disjunction = (
             'SELECT 1 WHERE ("t"."id" = %s OR (EXISTS('
             'SELECT %s AS "a" FROM "t" LIMIT 1)))'
         )
-        formatted_or = _format_policy_sql(disjunction)
+        formatted_or = _format_lockfile_sql(disjunction)
         self.assertIn('\n    OR ( EXISTS (\n', formatted_or)
         self.assertIn('\n    ) ) )', formatted_or)
         self.assertEqual(_texts(disjunction), _texts(formatted_or))
@@ -170,26 +170,26 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT %s AS "a" FROM "t" LIMIT 1) OR EXISTS('
             'SELECT %s AS "a" FROM "u" LIMIT 1)))'
         )
-        formatted_siblings = _format_policy_sql(siblings)
+        formatted_siblings = _format_lockfile_sql(siblings)
         self.assertIn('\n    AND ( EXISTS (\n', formatted_siblings)
         self.assertIn('\n    )\n    OR EXISTS (\n', formatted_siblings)
         self.assertIn('\n    ) ) )', formatted_siblings)
         self.assertNotIn('EXISTS(', formatted_siblings)
         self.assertEqual(_texts(siblings), _texts(formatted_siblings))
         self.assertEqual(
-            formatted_siblings, _format_policy_sql(formatted_siblings),
+            formatted_siblings, _format_lockfile_sql(formatted_siblings),
         )
         # A comparison stays on the connective's line, two spaces in.
         compared = 'SELECT 1 WHERE "t"."id" = %s AND "t"."id" = %s OR "u"."id" = %s'
         self.assertIn(
             '\n  AND "t"."id" = %s\n  OR "u"."id" = %s',
-            _format_policy_sql(compared),
+            _format_lockfile_sql(compared),
         )
         bare = (
             'SELECT 1 WHERE (EXISTS(SELECT %s AS "a" FROM "t" LIMIT 1) '
             'OR EXISTS(SELECT %s AS "a" FROM "u" LIMIT 1))'
         )
-        formatted_bare = _format_policy_sql(bare)
+        formatted_bare = _format_lockfile_sql(bare)
         self.assertIn('\n  EXISTS (\n', formatted_bare)
         self.assertIn('\n  )\n  OR EXISTS (\n', formatted_bare)
         self.assertIn('\n  ) )', formatted_bare)
@@ -199,7 +199,7 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT 1 WHERE (EXISTS(SELECT %s AS "a" FROM "t" LIMIT 1) '
             'OR (EXISTS(SELECT %s AS "a" FROM "u" LIMIT 1)))'
         )
-        formatted_wrapped = _format_policy_sql(wrapped)
+        formatted_wrapped = _format_lockfile_sql(wrapped)
         self.assertIn('\n  OR ( EXISTS (\n', formatted_wrapped)
         self.assertNotIn('\n    OR ( EXISTS (', formatted_wrapped)
         self.assertEqual(_texts(wrapped), _texts(formatted_wrapped))
@@ -207,7 +207,7 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT 1 WHERE ("t"."id" = %s AND NOT EXISTS('
             'SELECT %s AS "a" FROM "t" LIMIT 1))'
         )
-        formatted_negated = _format_policy_sql(negated)
+        formatted_negated = _format_lockfile_sql(negated)
         self.assertIn('\n  AND NOT EXISTS (\n', formatted_negated)
         self.assertIn('\n    SELECT %s AS "a"\n', formatted_negated)
         self.assertEqual(_texts(negated), _texts(formatted_negated))
@@ -215,7 +215,7 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT 1 WHERE (NOT EXISTS(SELECT %s AS "a" FROM "t" LIMIT 1) '
             'OR EXISTS(SELECT %s AS "a" FROM "u" LIMIT 1))'
         )
-        formatted_leading = _format_policy_sql(leading_not)
+        formatted_leading = _format_lockfile_sql(leading_not)
         self.assertIn('\n  NOT EXISTS (\n', formatted_leading)
         self.assertIn('\n  OR EXISTS (\n', formatted_leading)
         self.assertNotIn('EXISTS(', formatted_leading)
@@ -228,7 +228,7 @@ class PolicySqlFormatTest(SimpleTestCase):
         # the newline form collapses it to that space. Token equality
         # would accept the change.
         self.assertEqual(_texts(raw), _texts(collapsed))
-        emitted = _emit(_tokenize_policy_sql(raw))
+        emitted = _emit(_tokenize_lockfile_sql(raw))
         self.assertEqual(emitted, collapsed)
         self.assertEqual(_texts(raw), _texts(emitted))
         message = _rejected(self, raw, "'a' 'b'")
@@ -251,7 +251,7 @@ class PolicySqlFormatTest(SimpleTestCase):
         message = _rejected(self, raw, '/* AND OR */')
         self.assertIn('block comment', message)
         with self.assertRaises(TrustsConfigurationError):
-            _format_policy_sql('SELECT 1 /* open')
+            _format_lockfile_sql('SELECT 1 /* open')
 
     def test_hash_comment_is_rejected(self):
         raw = 'SELECT 1 # note'
@@ -299,7 +299,7 @@ class PolicySqlFormatTest(SimpleTestCase):
         message = _rejected(self, glued, '+~')
         self.assertIn('operator', message)
         with self.assertRaises(TrustsConfigurationError):
-            _format_policy_sql('SELECT 1 +-- comment')
+            _format_lockfile_sql('SELECT 1 +-- comment')
 
     def test_other_unrecognized_tokens_are_rejected(self):
         for raw, token in (
@@ -326,18 +326,18 @@ class PolicySqlFormatTest(SimpleTestCase):
             'SELECT 1 WHERE (CAST(%s AS DATETIME(6)) = "t"."stamp")',
         )
         for raw in forms:
-            formatted = _format_policy_sql(raw)
+            formatted = _format_lockfile_sql(raw)
             self.assertEqual(_texts(raw), _texts(formatted))
-            self.assertEqual(formatted, _format_policy_sql(formatted))
+            self.assertEqual(formatted, _format_lockfile_sql(formatted))
 
     def test_malformed_sql_fails_closed(self):
         with self.assertRaises(TrustsConfigurationError):
-            _format_policy_sql(None)
+            _format_lockfile_sql(None)
         for raw in (
             "SELECT 'open",
             'SELECT "open',
             'SELECT `open',
         ):
             with self.assertRaises(TrustsConfigurationError) as caught:
-                _format_policy_sql(raw)
+                _format_lockfile_sql(raw)
             self.assertIn(repr(raw), str(caught.exception))

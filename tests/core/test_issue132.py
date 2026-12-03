@@ -27,7 +27,7 @@ from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
 from tests.myapp.models import Document, DocumentGrant
 
-from trusts.models import AuthorizedQuerySet
+from trusts.models import PermittedQuerySet
 PERM = 'myapp.change_document'
 
 def _change_document():
@@ -83,13 +83,13 @@ class UnsupportedContentPublicBoundaryTest(KernelHostRequiredMixin, TestCase):
         self.assertFalse(self.document_backend.has_perm(self.alice, PERM, self.report))
         self.assertEqual(self.alice.get_all_permissions(self.report), set())
         self.assertEqual(self.alice.get_group_permissions(self.report), set())
-        qs = Repository.objects.authorized(self.alice, self.change)
-        self.assertIsInstance(qs, AuthorizedQuerySet)
+        qs = Repository.objects.permitted(self.alice, self.change)
+        self.assertIsInstance(qs, PermittedQuerySet)
         self.assertIs(qs.model, Repository)
         self.assertIsNone(qs._result_cache)
         self.assertEqual(list(qs), [])
         self.assertFalse(qs.exists())
-        self.assertFalse(Repository.objects.authorized(self.alice, self.change, extra_q=Q(pk=self.report.pk)).exists())
+        self.assertFalse(Repository.objects.permitted(self.alice, self.change, extra_q=Q(pk=self.report.pk)).exists())
         self.assertFalse(self.alice.has_perm('%s:non_confidential' % PERM, self.report))
         self.assertFalse(self.document_backend.has_perm(self.alice, '%s:non_confidential' % PERM, self.report))
 
@@ -112,14 +112,14 @@ class UnsupportedContentPublicBoundaryTest(KernelHostRequiredMixin, TestCase):
             document_factory = _replay_listed(DOCUMENT_BACKEND)
             for bundled in ((host_factory, document_factory, extra), (extra, host_factory, document_factory)):
                 with listed_relationship(bundled):
-                    qs = Repository.objects.authorized(self.alice, self.change)
-                    self.assertIsInstance(qs, AuthorizedQuerySet)
+                    qs = Repository.objects.permitted(self.alice, self.change)
+                    self.assertIsInstance(qs, PermittedQuerySet)
                     self.assertIsNone(qs._result_cache)
                     self.assertEqual(list(qs), [])
                     self.assertFalse(qs.exists())
-                    self.assertFalse(Repository.objects.authorized(self.alice, self.change, extra_q=Q(pk=self.report.pk)).exists())
+                    self.assertFalse(Repository.objects.permitted(self.alice, self.change, extra_q=Q(pk=self.report.pk)).exists())
         with override_settings(AUTHENTICATION_BACKENDS=(HOST_BACKEND, DOCUMENT_BACKEND, 'django.contrib.auth.backends.ModelBackend')):
             with self.assertNumQueries(0):
                 self.assertFalse(self.alice.has_perm(PERM, self.report))
                 self.assertEqual(self.alice.get_all_permissions(self.report), set())
-                self.assertFalse(Repository.objects.authorized(self.alice, self.change).exists())
+                self.assertFalse(Repository.objects.permitted(self.alice, self.change).exists())

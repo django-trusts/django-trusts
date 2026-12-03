@@ -18,12 +18,12 @@ from tests.core.test_via_walk import _add_user_column, _attach_manager
 from tests.support import (
     compiler,
     published_class_catalog,
-    render_configured_policy,
+    render_configured_lockfile,
 )
 from trusts.backends import TrustModelBackendMixin
 from trusts.decorators import filter_by_permitted_content
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersManagerMixin,
     PermittedUsersMixin,
@@ -251,7 +251,7 @@ class AlongNullGuardTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'nullg_issue'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -328,9 +328,9 @@ class AlongNullGuardTests(TransactionTestCase):
         wanted = set(titles)
         with _listed(handle):
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('title', flat=True))
-            authorized = set(self.Sheet.objects.authorized(
+            authorized = set(self.Sheet.objects.permitted(
                 user, self.change,
             ).values_list('title', flat=True))
             self.assertEqual(permitted, wanted)
@@ -364,9 +364,9 @@ class AlongNullGuardTests(TransactionTestCase):
 
     def _sql(self, handle):
         with _listed(handle):
-            query = str(self.Sheet.objects.permitted(self.code, self.alice).query)
-        policy = _flat(render_configured_policy(handle).decode())
-        return _flat(query), policy
+            query = str(self.Sheet.objects.permitted(self.alice, self.code).query)
+        lockfile = _flat(render_configured_lockfile(handle).decode())
+        return _flat(query), lockfile
 
     def _assert_plain(self, sql, column):
         self.assertIn('%s IS NULL' % _q(column), sql, sql)
@@ -392,18 +392,18 @@ class AlongNullGuardTests(TransactionTestCase):
             ) & t.issue.parent,
             8,
         ))
-        query, policy = self._sql(handle)
+        query, lockfile = self._sql(handle)
         child = _q('child')
         column = _q('cut_here')
         grouped = '(%s.%s = %%s OR %s.%s IS NULL )' % (
             child, column, child, column,
         )
-        for text in (query, policy):
+        for text in (query, lockfile):
             self._assert_plain(text, 'cut_here')
             self.assertNotIn(_q('reset_inheritance'), text, text)
-        self.assertIn(grouped, policy)
+        self.assertIn(grouped, lockfile)
         self.assertNotIn(
-            '((%s.%s = %%s))' % (child, column), policy,
+            '((%s.%s = %%s))' % (child, column), lockfile,
         )
         self._expect(handle, self.alice, {'A', 'B', 'E', 'F'})
         self.Grant.objects.create(
@@ -432,7 +432,7 @@ class AlongNullGuardTests(TransactionTestCase):
             ) & t.issue.parent,
             8,
         ))
-        _query, policy = self._sql(handle)
+        _query, lockfile = self._sql(handle)
         child = _q('child')
         cut = _q('cut_here')
         note = _q('issue_note')
@@ -440,7 +440,7 @@ class AlongNullGuardTests(TransactionTestCase):
             '((%s.%s = %%s AND NOT %s.%s IS NULL ) OR %s.%s IS NULL )' % (
                 child, cut, child, note, child, cut,
             ),
-            policy,
+            lockfile,
         )
         # H is false with a null note, so neither arm matches. G is not
         # a child; a missing pair around the OR would let its null flag in.
@@ -458,8 +458,8 @@ class AlongNullGuardTests(TransactionTestCase):
             lambda t: (t.issue.note != None) & t.issue.parent,  # noqa: E711
             8,
         ))
-        query, policy = self._sql(ne)
-        for text in (query, policy):
+        query, lockfile = self._sql(ne)
+        for text in (query, lockfile):
             self.assertIn('NOT', text)
             self._assert_plain(text, 'issue_note')
             self.assertNotIn('%s IS NOT NULL' % _q('issue_note'), text, text)
@@ -468,8 +468,8 @@ class AlongNullGuardTests(TransactionTestCase):
             lambda t: (None == t.issue.note) & t.issue.parent,  # noqa: E711
             8,
         ))
-        query, policy = self._sql(left)
-        for text in (query, policy):
+        query, lockfile = self._sql(left)
+        for text in (query, lockfile):
             self._assert_plain(text, 'issue_note')
         # F's note is null, but E's note is set, so the walk never reaches F.
         self._expect(left, self.alice, {'A', 'B'})
@@ -487,8 +487,8 @@ class AlongNullGuardTests(TransactionTestCase):
             lambda t: (t.issue.room.name == None) & t.issue.parent,  # noqa: E711
             8,
         ))
-        query, policy = self._sql(handle)
-        for text in (query, policy):
+        query, lockfile = self._sql(handle)
+        for text in (query, lockfile):
             self.assertIn('CASE WHEN', text, text)
             self.assertIn(_q('room_label'), text, text)
             self.assertIn('IS NULL', text, text)
@@ -502,8 +502,8 @@ class AlongNullGuardTests(TransactionTestCase):
             lambda t: (t.issue.room.name != None) & t.issue.parent,  # noqa: E711
             8,
         ))
-        query, policy = self._sql(ne)
-        for text in (query, policy):
+        query, lockfile = self._sql(ne)
+        for text in (query, lockfile):
             self.assertIn('CASE WHEN', text, text)
             self.assertIn('NOT', text)
             self.assertIn(_q('room_label'), text, text)
@@ -550,7 +550,7 @@ class ViaNullGuardTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'nullv_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -614,11 +614,11 @@ class ViaNullGuardTests(TransactionTestCase):
                 allowed = name in wanted
                 permitted = self.task.name in set(
                     self.Task.objects.permitted(
-                        self.code, user,
+                        user, self.code,
                     ).values_list('name', flat=True)
                 )
                 authorized = self.task.name in set(
-                    self.Task.objects.authorized(
+                    self.Task.objects.permitted(
                         user, self.change,
                     ).values_list('name', flat=True)
                 )
@@ -647,10 +647,10 @@ class ViaNullGuardTests(TransactionTestCase):
     def _sql(self, handle):
         with _listed(handle):
             query = str(self.Task.objects.permitted(
-                self.code, self.people['ada'],
+                self.people['ada'], self.code,
             ).query)
-        policy = _flat(render_configured_policy(handle).decode())
-        return _flat(query), policy
+        lockfile = _flat(render_configured_lockfile(handle).decode())
+        return _flat(query), lockfile
 
     def test_path_condition_uses_the_stored_column(self):
         self._marks(ada=True, ben=None, cy=True, dee=False, eve=True)
@@ -661,8 +661,8 @@ class ViaNullGuardTests(TransactionTestCase):
             ) & t.holder.via_manager,
             8,
         ))
-        query, policy = self._sql(handle)
-        for text in (query, policy):
+        query, lockfile = self._sql(handle)
+        for text in (query, lockfile):
             self.assertIn('%s IS NULL' % _q('via_mark_col'), text, text)
             self.assertNotIn(_q('via_mark'), text, text)
             self.assertNotIn('1=1', text, text)
@@ -674,8 +674,8 @@ class ViaNullGuardTests(TransactionTestCase):
             lambda t: (t.holder.via_mark != None) & t.holder.via_manager,  # noqa: E711
             8,
         ))
-        query, policy = self._sql(ne)
-        for text in (query, policy):
+        query, lockfile = self._sql(ne)
+        for text in (query, lockfile):
             self.assertIn('NOT', text)
             self.assertIn('%s IS NULL' % _q('via_mark_col'), text, text)
             self.assertNotIn('%s IS NOT NULL' % _q('via_mark_col'), text, text)
@@ -693,8 +693,8 @@ class ViaNullGuardTests(TransactionTestCase):
                 (user.via_mark == False) | (user.via_mark == None)  # noqa: E712, E711
             ),
         )
-        query, policy = self._sql(local)
-        for text in (query, policy):
+        query, lockfile = self._sql(local)
+        for text in (query, lockfile):
             self.assertIn('%s IS NULL' % _q('via_mark_col'), text, text)
             self.assertNotIn(_q('via_mark'), text, text)
             self.assertNotIn('1=1', text, text)
@@ -706,8 +706,8 @@ class ViaNullGuardTests(TransactionTestCase):
             condition=lambda user: user.via_mark != None,  # noqa: E711
         )
         self._marks(ada=False, ben=False, cy=True, dee=None, eve=True)
-        query, policy = self._sql(ne)
-        for text in (query, policy):
+        query, lockfile = self._sql(ne)
+        for text in (query, lockfile):
             self.assertIn('NOT', text)
             self.assertIn('%s IS NULL' % _q('via_mark_col'), text, text)
             self.assertNotIn('CASE WHEN', text, text)
@@ -718,8 +718,8 @@ class ViaNullGuardTests(TransactionTestCase):
             via=('holder__via_manager', 8),
             condition=lambda user: user.via_manager.via_mark == None,  # noqa: E711
         )
-        query, policy = self._sql(missing)
-        for text in (query, policy):
+        query, lockfile = self._sql(missing)
+        for text in (query, lockfile):
             self.assertIn('CASE WHEN', text, text)
             self.assertIn(_q('via_mark_col'), text, text)
             self.assertIn('IS NULL', text, text)
@@ -762,7 +762,7 @@ class ConditionNullGuardTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'nullc_folder'
 
-        class DocQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class DocQuerySet(PermittedQuerySet):
             pass
 
         class Doc(PermittedUsersMixin, models.Model):
@@ -846,9 +846,9 @@ class ConditionNullGuardTests(TransactionTestCase):
         wanted = set(titles)
         with _listed(handle):
             permitted = set(self.Doc.objects.permitted(
-                self.code, self.alice,
+                self.alice, self.code,
             ).values_list('title', flat=True))
-            authorized = set(self.Doc.objects.authorized(
+            authorized = set(self.Doc.objects.permitted(
                 self.alice, self.change,
             ).values_list('title', flat=True))
             self.assertEqual(permitted, wanted)
@@ -882,9 +882,9 @@ class ConditionNullGuardTests(TransactionTestCase):
 
     def _sql(self, handle):
         with _listed(handle):
-            query = str(self.Doc.objects.permitted(self.code, self.alice).query)
-        policy = _flat(render_configured_policy(handle).decode())
-        return _flat(query), policy
+            query = str(self.Doc.objects.permitted(self.alice, self.code).query)
+        lockfile = _flat(render_configured_lockfile(handle).decode())
+        return _flat(query), lockfile
 
     def test_local_null_combination_and_either_side(self):
         self._doc('blank', reset=None, note=None, room=None)
@@ -894,16 +894,16 @@ class ConditionNullGuardTests(TransactionTestCase):
         either = self._open('either', lambda t: (
             (t.reset_inheritance == False) | (t.reset_inheritance == None)  # noqa: E712, E711
         ))
-        query, policy = self._sql(either)
-        for text in (query, policy):
+        query, lockfile = self._sql(either)
+        for text in (query, lockfile):
             self.assertIn('%s IS NULL' % _q('cut_here'), text, text)
             self.assertNotIn(_q('reset_inheritance'), text, text)
             self.assertNotIn('1=1', text, text)
             self.assertNotIn('CASE WHEN', text, text)
         self._expect(either, {'blank', 'held', 'lost'})
         ne = self._open('ne', lambda t: t.note != None)  # noqa: E711
-        query, policy = self._sql(ne)
-        for text in (query, policy):
+        query, lockfile = self._sql(ne)
+        for text in (query, lockfile):
             self.assertIn('NOT', text)
             self.assertIn('%s IS NULL' % _q('grant_note'), text, text)
             self.assertNotIn('%s IS NOT NULL' % _q('grant_note'), text, text)
@@ -911,8 +911,8 @@ class ConditionNullGuardTests(TransactionTestCase):
             self.assertNotIn('1=1', text, text)
         self._expect(ne, {'held', 'full', 'lost'})
         left = self._open('left', lambda t: None == t.reset_inheritance)  # noqa: E711
-        query, policy = self._sql(left)
-        for text in (query, policy):
+        query, lockfile = self._sql(left)
+        for text in (query, lockfile):
             self.assertIn('%s IS NULL' % _q('cut_here'), text, text)
             self.assertNotIn('CASE WHEN', text, text)
         self._expect(left, {'blank', 'lost'})
@@ -927,8 +927,8 @@ class ConditionNullGuardTests(TransactionTestCase):
         self._doc('full', reset=True, note='y', room='kept')
         self._doc('lost', reset=None, note='z', room='dangling')
         stored = self._open('stored', lambda t: t.room == None)  # noqa: E711
-        query, policy = self._sql(stored)
-        for text in (query, policy):
+        query, lockfile = self._sql(stored)
+        for text in (query, lockfile):
             self.assertIn('%s IS NULL' % _q('room_ref'), text, text)
             self.assertNotIn('CASE WHEN', text, text)
             self.assertNotIn('1=1', text, text)
@@ -936,8 +936,8 @@ class ConditionNullGuardTests(TransactionTestCase):
         # value, so it does not match ``== None``.
         self._expect(stored, {'blank'})
         name = self._open('name', lambda t: t.room.name == None)  # noqa: E711
-        query, policy = self._sql(name)
-        for text in (query, policy):
+        query, lockfile = self._sql(name)
+        for text in (query, lockfile):
             self.assertIn('CASE WHEN', text, text)
             self.assertIn(_q('room_label'), text, text)
             self.assertIn('IS NULL', text, text)
@@ -946,8 +946,8 @@ class ConditionNullGuardTests(TransactionTestCase):
             self.assertNotIn('1=1', text, text)
         self._expect(name, {'held'})
         ne = self._open('name-ne', lambda t: t.room.name != None)  # noqa: E711
-        query, policy = self._sql(ne)
-        for text in (query, policy):
+        query, lockfile = self._sql(ne)
+        for text in (query, lockfile):
             self.assertIn('CASE WHEN', text, text)
             self.assertIn('NOT', text)
             self.assertIn(_q('room_label'), text, text)

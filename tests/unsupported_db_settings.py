@@ -2,7 +2,7 @@
 
 ``other`` and ``also`` use ``tests.unsupported_backend``. That wrapper
 quotes like SQLite and is not one of the three Along engines, so
-``trusts.E005`` and policy rendering fail closed without a server.
+``trusts.E005`` and lockfile rendering fail closed without a server.
 The unsupported-alias CI step uses this module as
 ``DJANGO_SETTINGS_MODULE``. ``test_unsupported_and_several_aliases``
 and ``test_along_failure_does_not_return_a_partial_document`` skip

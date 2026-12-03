@@ -221,7 +221,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             document for document in self.Document.objects.order_by('pk')
             if built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), document)
         ]
-        qs = built_catalog(registry).filter_authorized(
+        qs = built_catalog(registry).filter_permitted(
             self.Document.objects.order_by('pk'), self.alice, self.read,
         )
         self.assertIsInstance(qs, QuerySet)
@@ -252,13 +252,13 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_b),
         )
         self.assertEqual(
-            _pks(built_catalog(registry).filter_authorized(
+            _pks(built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), self.alice, self.write,
             )),
             {self.doc_b.pk},
         )
         self.assertEqual(
-            _pks(built_catalog(registry).filter_authorized(
+            _pks(built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), self.alice, self.read,
             )),
             {self.doc_a.pk},
@@ -291,13 +291,13 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.write.content_type.app_label, self.write.codename), self.doc_a),
         )
         self.assertEqual(
-            _pks(built_catalog(registry).filter_authorized(
+            _pks(built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), self.alice, self.read,
             )),
             {self.doc_a.pk},
         )
         self.assertEqual(
-            _pks(built_catalog(registry).filter_authorized(
+            _pks(built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), self.alice, self.write,
             )),
             {self.doc_b.pk},
@@ -310,7 +310,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             _pks(built_catalog(registry).permissions_for(self.alice, self.doc_a)),
             {self.read.pk, self.write.pk},
         )
-        sql = built_catalog(registry).filter_authorized(
+        sql = built_catalog(registry).filter_permitted(
             self.Document.objects.all(), self.alice, self.read,
         ).query
         compiled = str(sql).upper()
@@ -328,7 +328,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
         permissions = list(built_catalog(registry).permissions_for(self.alice, self.doc_a))
         self.assertEqual(len(permissions), 1)
         self.assertEqual(permissions[0].pk, self.read.pk)
-        documents = list(built_catalog(registry).filter_authorized(
+        documents = list(built_catalog(registry).filter_permitted(
             self.Document.objects.order_by('pk'), self.alice, self.read,
         ))
         self.assertEqual(documents, [self.doc_a])
@@ -348,7 +348,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
         self.assertFalse(
             built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.folder),
         )
-        empty = built_catalog(registry).filter_authorized(
+        empty = built_catalog(registry).filter_permitted(
             self.Folder.objects.all(), self.alice, self.read,
         )
         self.assertIsInstance(empty, QuerySet)
@@ -364,7 +364,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             document=self.doc_b, user=self.alice, permission=self.read,
         )
         with self.assertNumQueries(0):
-            qs = built_catalog(registry).filter_authorized(
+            qs = built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), self.alice, self.read,
             )
             plan = built_catalog(registry).plan_for(
@@ -377,7 +377,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
         self.assertIsInstance(enumerated, QuerySet)
         with self.assertNumQueries(1):
             self.assertEqual(_pks(qs), {self.doc_a.pk, self.doc_b.pk})
-        page = built_catalog(registry).filter_authorized(
+        page = built_catalog(registry).filter_permitted(
             self.Document.objects.order_by('pk'), self.alice, self.read,
         )[:1]
         with self.assertNumQueries(1):
@@ -417,7 +417,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             built_catalog(registry).has_perm(self.alice, '%s.%s' % (self.read.content_type.app_label, self.read.codename), self.doc_a),
         )
         self.assertEqual(
-            _pks(built_catalog(registry).filter_authorized(
+            _pks(built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), self.alice, self.read,
             )),
             {self.doc_a.pk},
@@ -447,7 +447,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
         self.assertFalse(built_catalog(registry).has_permission(other, self.doc_a, action))
         self.assertFalse(built_catalog(registry).has_permission(account, self.doc_a, extra))
         self.assertEqual(
-            _pks(built_catalog(registry).filter_authorized(
+            _pks(built_catalog(registry).filter_permitted(
                 self.Document.objects.all(), account, action,
             )),
             {self.doc_a.pk},
@@ -486,13 +486,13 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
         )
         subset = self.Document.objects.filter(pk=self.doc_a.pk)
         self.assertEqual(
-            list(built_catalog(registry).filter_authorized(subset, self.alice, self.read)),
+            list(built_catalog(registry).filter_permitted(subset, self.alice, self.read)),
             [self.doc_a],
         )
 
     def test_non_queryset_filter_authorized_rejected(self):
         registry = self._registry()
-        denied = built_catalog(registry).filter_authorized(
+        denied = built_catalog(registry).filter_permitted(
             [self.doc_a], self.alice, self.read,
         )
         self.assertEqual(list(denied), [])
@@ -563,7 +563,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             perm_sql = str(enumerated.query).lower()
             self.assertIn('exists', perm_sql)
             self.assertIn('code', perm_sql)
-            authorized = built_catalog(registry).filter_authorized(
+            authorized = built_catalog(registry).filter_permitted(
                 SlugDocument.objects.order_by('pk'), self.alice, read,
             )
             sql = str(authorized.query).lower()
@@ -572,7 +572,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
             with self.assertNumQueries(1):
                 self.assertEqual(list(authorized), [doc_alpha])
             self.assertEqual(
-                list(built_catalog(registry).filter_authorized(
+                list(built_catalog(registry).filter_permitted(
                     SlugDocument.objects.all(), self.alice, write,
                 )),
                 [],
@@ -691,7 +691,7 @@ class TrustsRegistryProjectionTest(TransactionTestCase):
                 {self.doc_a.pk},
             )
             self.assertEqual(
-                _pks(built_catalog(registry).filter_authorized(
+                _pks(built_catalog(registry).filter_permitted(
                     candidates, self.alice, self.read,
                 )),
                 {self.doc_a.pk},

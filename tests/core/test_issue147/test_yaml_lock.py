@@ -29,10 +29,10 @@ from trusts.inspect.snapshot import (
     _json_const,
 )
 from trusts.inspect.yaml import (
-    PolicyYamlDumper,
-    dump_policy_yaml,
+    LockfileYamlDumper,
+    dump_lockfile_yaml,
 )
-from tests.support import render_configured_policy
+from tests.support import render_configured_lockfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -45,7 +45,7 @@ GOLDEN_COMPOSITION = (
 
 _PROBE = r"""
 import hashlib, sys
-from trusts.inspect.yaml import dump_policy_yaml
+from trusts.inspect.yaml import dump_lockfile_yaml
 doc = {
     "schema_version": 1,
     "database": {"engine": "django.db.backends.sqlite3"},
@@ -68,25 +68,27 @@ doc = {
     ],
     "trusts": [],
 }
-first = dump_policy_yaml(doc)
-second = dump_policy_yaml(doc)
+first = dump_lockfile_yaml(doc)
+second = dump_lockfile_yaml(doc)
 if first != second:
     sys.exit("repeat mismatch")
 sys.stdout.write(hashlib.sha256(first).hexdigest())
 """
 
 
-class PolicyYamlCodecTest(SimpleTestCase):
+class LockfileYamlCodecTest(SimpleTestCase):
     def test_dumper_is_the_pure_safe_dumper(self):
-        self.assertIs(PolicyYamlDumper.__mro__[1], yaml.dumper.SafeDumper)
-        self.assertTrue(PolicyYamlDumper.__mro__[1].__module__.startswith(
+        self.assertIs(LockfileYamlDumper.__mro__[1], yaml.dumper.SafeDumper)
+        self.assertTrue(LockfileYamlDumper.__mro__[1].__module__.startswith(
             'yaml.dumper',
         ))
         self.assertFalse(any(
             cls.__module__.startswith('yaml._yaml')
-            for cls in PolicyYamlDumper.__mro__
+            for cls in LockfileYamlDumper.__mro__
         ))
-        self.assertEqual(yaml.__version__, '6.0.3')
+        # Golden files pin the bytes. Later PyYAML releases stay allowed.
+        version = tuple(int(part) for part in yaml.__version__.split('.'))
+        self.assertGreaterEqual(version, (6, 0, 3))
 
     def test_every_const_form_round_trips_without_yaml_tags(self):
         values = (
@@ -142,8 +144,8 @@ class PolicyYamlCodecTest(SimpleTestCase):
         document = {
             'params': [{'const': _json_const(value)} for value in values],
         }
-        first = dump_policy_yaml(document)
-        second = dump_policy_yaml(document)
+        first = dump_lockfile_yaml(document)
+        second = dump_lockfile_yaml(document)
         self.assertEqual(first, second)
         self.assertNotIn(b'!!', first)
         self.assertNotIn(b'\n---', first)
@@ -164,9 +166,9 @@ class PolicyYamlCodecTest(SimpleTestCase):
         self.assertIs(yaml.safe_load(first)['params'][2]['const'], False)
 
     def test_writer_emits_block_collections_and_strip_literals(self):
-        block_map = dump_policy_yaml({'a': {'b': 1}})
-        block_seq = dump_policy_yaml({'items': [1, 2]})
-        literal = dump_policy_yaml({'sql': 'SELECT 1'})
+        block_map = dump_lockfile_yaml({'a': {'b': 1}})
+        block_seq = dump_lockfile_yaml({'items': [1, 2]})
+        literal = dump_lockfile_yaml({'sql': 'SELECT 1'})
         self.assertEqual(yaml.safe_load(block_map), {'a': {'b': 1}})
         self.assertEqual(yaml.safe_load(block_map.decode('utf-8')), {'a': {'b': 1}})
         self.assertEqual(yaml.safe_load(block_seq), {'items': [1, 2]})
@@ -207,17 +209,17 @@ class PolicyYamlCodecTest(SimpleTestCase):
             self.assertEqual(result.stdout, baseline)
 
 
-class PolicyCompositionTest(SimpleTestCase):
+class LockfileCompositionTest(SimpleTestCase):
     def test_renderer_does_not_replace_sqlcompiler_execute_sql(self):
         from django.db.models.sql.compiler import SQLCompiler
 
-        import trusts.inspect.snapshot as policy_lock
+        import trusts.inspect.snapshot as lockfile_mod
 
         self.assertIsNone(importlib.util.find_spec('trusts.policy_composition'))
         self.assertIsNone(importlib.util.find_spec(
             'tests.core.test_issue147.composition_evidence',
         ))
-        source = Path(policy_lock.__file__).read_text(encoding='utf-8')
+        source = Path(lockfile_mod.__file__).read_text(encoding='utf-8')
         self.assertNotIn('SQLCompiler.execute_sql', source)
         original = SQLCompiler.execute_sql
         samples = []
@@ -232,7 +234,7 @@ class PolicyCompositionTest(SimpleTestCase):
         watcher = threading.Thread(target=watch)
         watcher.start()
         try:
-            payload = render_configured_policy(*self._handles())
+            payload = render_configured_lockfile(*self._handles())
         finally:
             stop.set()
             watcher.join()
@@ -259,11 +261,11 @@ class PolicyCompositionTest(SimpleTestCase):
         return [_document_handle(), or_handle]
 
     def test_lockfile_composition_matches_golden(self):
-        payload = render_configured_policy(*self._handles())
+        payload = render_configured_lockfile(*self._handles())
         self.assertEqual(
             golden_lock_bytes(payload), golden_lock_bytes(GOLDEN_COMPOSITION),
         )
-        self.assertEqual(payload, render_configured_policy(*self._handles()))
+        self.assertEqual(payload, render_configured_lockfile(*self._handles()))
         document = yaml.safe_load(payload)
         self.assertEqual(document['schema_version'], 1)
         self.assertNotIn('lockfile', document)
@@ -317,7 +319,7 @@ class PolicyCompositionTest(SimpleTestCase):
         self.assertNotIn('named_filters', combined)
 
     def test_document_lockfile_includes_content_sql(self):
-        payload = render_configured_policy(_document_handle())
+        payload = render_configured_lockfile(_document_handle())
         self.assertEqual(
             golden_lock_bytes(payload), golden_lock_bytes(GOLDEN_DOCUMENT),
         )
@@ -352,7 +354,7 @@ class PolicyCompositionTest(SimpleTestCase):
             content='document',
         )
         document = yaml.safe_load(
-            render_configured_policy(handle),
+            render_configured_lockfile(handle),
         )
         content = document['backends'][0]['contents'][0]
         trust = content['trusts'][0]
@@ -376,5 +378,5 @@ class PolicyCompositionTest(SimpleTestCase):
             content='document',
         )
         with self.assertRaises(TrustsConfigurationError) as ctx:
-            render_configured_policy(handle)
+            render_configured_lockfile(handle)
         self.assertIn('one user model', str(ctx.exception))

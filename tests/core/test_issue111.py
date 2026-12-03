@@ -18,7 +18,7 @@ from tests.support import app_catalog_path, configured_catalog, read_catalog
 from trusts.apps import TrustsConfigMixin
 from trusts.backends import TrustModelBackendMixin
 from trusts.decorators import filter_by_permitted_content
-from trusts.models import AuthorizedQuerySet
+from trusts.models import PermittedQuerySet
 
 
 MIXIN = 'tests.backends.MixinOnlyBackend'
@@ -108,7 +108,7 @@ class OwnerResolutionTest(SimpleTestCase):
             registries[0].path,
             app_catalog_path(apps.get_app_config('trusts_kernel_host')),
         )
-        self.assertTrue(issubclass(AuthorizedQuerySet, object))
+        self.assertTrue(issubclass(PermittedQuerySet, object))
         self.assertTrue(callable(filter_by_permitted_content))
 
     def test_missing_owner_is_configuration_error(self):

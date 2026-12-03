@@ -25,7 +25,7 @@ from trusts.plan.conditions import (
 from trusts.plan.grammar import (
     REACHABLE_KIND, ORDERED_KINDS, Tree, contains_call, unsupported,
 )
-from trusts.plan.trivalent import grant_q, has_contains, identity_lookup
+from trusts.plan.trivalent import permission_q, has_contains, identity_lookup
 from trusts.plan.writers import (
     contains_q,
     member_pk,
@@ -33,7 +33,7 @@ from trusts.plan.writers import (
 )
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 
-# ``skip_<name>`` must not reuse an inquiry parameter. ``skip_is_active``
+# ``skip_<name>`` must not reuse a check parameter. ``skip_is_active``
 # is absent: it is the keyword for the ``is_active`` condition.
 _RESERVED = frozenset({
     'user', 'user_obj', 'permission', 'perm', 'permext', 'content', 'obj',
@@ -125,7 +125,7 @@ def validate_user_rule_name(name, *, kind):
         )
     if name in _RESERVED or ('skip_%s' % name) in _RESERVED:
         raise TrustsConfigurationError(
-            '%s name %r collides with an inquiry keyword.' % (label, name)
+            '%s name %r collides with a check keyword.' % (label, name)
         )
 
 
@@ -212,7 +212,7 @@ def _user_bindings(path, scope):
 
 def _compile(path, expr, scope, user_model):
     if not has_contains(expr):
-        return grant_q(expr, _user_bindings(path, scope))
+        return permission_q(expr, _user_bindings(path, scope))
     if expr.kind == 'and':
         return (
             _compile(path, expr.left, scope, user_model)
@@ -288,7 +288,7 @@ def compile_user_rules(model, path, conditions, *, role, values, scope=None):
 
     ``conditions is None`` is the built-in ``is_active`` rule. The registry
     passes that rule only when ``model`` has the field, and one fragment
-    for every inquiry. ``scope`` is the model ``not`` is evaluated against.
+    for every check. ``scope`` is the model ``not`` is evaluated against.
     A sponsor rule is filtered on the delegation row, so ``scope`` is that
     row's model. An empty prefix uses ``model``, the principal.
     """

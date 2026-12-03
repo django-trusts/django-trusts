@@ -1,4 +1,4 @@
-# Permission inquiries
+# Permission checks
 
 Historical development record. Last source update: 2026-10-15.
 This reorganization has not been reviewed by a human for current accuracy.
@@ -6,71 +6,73 @@ This reorganization has not been reviewed by a human for current accuracy.
 Development reference consolidated from the #270 content-queryset contract,
 the #255 users-from-content contract, and the registry projection record.
 
-## Inquiry map
+## Check map
 
-| Inquiry | Public spelling |
+| Check | Public spelling |
 | --- | --- |
 | May this user do this on one object? | `user.has_perm(permission, object)` |
 | Which permissions does this user hold on one object? | `user.get_all_permissions(object)` |
-| Which objects may this user access with one permission? | `queryset.permitted(permission, user)` |
+| Which objects may this user access with one permission? | `queryset.permitted(user, permission)` |
 | Which users may access one object with one permission? | `content.get_permitted_users(permission)` |
 
 
 ## Permitted content querysets
 
-Public contract for issue #270. `queryset.permitted(permission, user, conditions=(), **skip_options)`
+Public contract for issue #270. `queryset.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_options)`
 is implemented on `PermittedQuerySet`.
 
 The [user conditions, overrides, and named skip options](../source/index.rst#user-conditions-and-overrides)
-apply to this inquiry.
+apply to this check.
 
 ### Question
 
 Given one user and one permission, which rows in this content queryset may the
 user access?
 
-This is the content queryset inquiry in the user × permission × content map:
+This is the content queryset check in the user × permission × content map:
 
 ```python
 Repository.objects.permitted(
-    "gh_permissions.read_repository",
     request.user,
+    "gh_permissions.read_repository",
 )
 ```
 
 It asks the same question as `user.has_perm(permission, object)` for a whole
 queryset. It is not exact codec parity with the current `has_perm` string
-parser, and it is not the inquiry for users from content answered by
+parser, and it is not the check for users from content answered by
 `content.get_permitted_users(permission)`.
 
 ### Public API
 
 ```python
-queryset.permitted(permission, user, conditions=(), **skip_options)
+queryset.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_options)
 ```
 
 The method lives on the queryset, so it stays available after `filter()`:
 
 ```python
 Repository.objects.filter(organization=organization).permitted(
-    "gh_permissions.read_repository",
     request.user,
+    "gh_permissions.read_repository",
 )
 ```
 
 `permission` accepts either:
 
-- one full Django permission string, `"app_label.codename"`; or
-- one saved `django.contrib.auth.models.Permission` instance.
+- one full Django permission string, `"app_label.codename"`;
+- one saved `django.contrib.auth.models.Permission` instance; or
+- one saved application-owned terminal, matched by primary key.
 
-The instance must be that exact model class. A proxy or another permission
-model is rejected. Bare codenames and `:condition` suffixes are not accepted.
+An `auth.Permission` instance must be that exact model class. A proxy of
+`auth.Permission` is empty. Bare codenames and `:condition` suffixes are
+not accepted.
 Named conditions are selected separately with one exact tuple:
 
 ```python
 Repository.objects.permitted(
-    "gh_permissions.read_repository",
     request.user,
+    "gh_permissions.read_repository",
     conditions=("not_archived",),
 )
 ```
@@ -86,11 +88,11 @@ content model. The codename is not parsed into an action and a model name.
 `read_pull_request` on `PullRequest` stays that codename; it is not looked
 up as model `request`.
 
-`authorization_required`, `.permitted()`, `has_perm`, and
+`permission_required`, `.permitted()`, `has_perm`, and
 `get_permitted_users` use this rule for string permission codes: the app
 label and codename come from the string, and the model comes from the object
 being checked. `.permitted()` is the queryset form of the
-`authorization_required` inquiry, not a second codec.
+`permission_required` check, not a second codec.
 
 A saved `auth.Permission` instance is bound by its primary key. Building
 that queryset does not read `permission.content_type`. The [content-type boundary](../source/security-audit.md#permission-content-type)
@@ -126,7 +128,7 @@ Backend order does not change the condition.
 
 The queryset supplies the protected content model. The method uses the same
 normalized `register()` plans and named-condition registry as
-`authorization_required()`. Application code does not need a preliminary
+`permission_required()`. Application code does not need a preliminary
 `Permission.objects.get()`.
 
 For every participating backend, the method compiles:
@@ -140,12 +142,12 @@ lazy, so pagination applies in SQL.
 
 ### User and backend boundary
 
-The registry's user conditions and optional override apply to this inquiry.
+The registry's user conditions and optional override apply to this check.
 Named skip options select which registered user conditions and overrides to omit for that call.
 
 The result is Trusts' registered relationship-family projection. It does not
 call `user.has_perm()` per row and does not OR results from arbitrary Django
-authorization backends. Django has no general protocol through which a backend
+authentication backends. Django has no general protocol through which a backend
 can contribute a queryset condition.
 
 Authentication method does not change these semantics. A session, bearer
@@ -178,7 +180,7 @@ Return an empty queryset when:
   application label.
 
 A string whose application label does not match the model is that second
-case. `authorization_required` still validates its declaration arguments
+case. `permission_required` still validates its declaration arguments
 when the view is decorated.
 
 ### Non-goals
@@ -205,7 +207,7 @@ Both adapters use the [user conditions, overrides, and named skip options](../so
 
 ### Decision
 
-Core exposes two public adapters for the same inquiry for users from content:
+Core exposes two public adapters for the same check for users from content:
 
 ```python
 users = document.get_permitted_users(perm)
@@ -233,12 +235,12 @@ models and require passing a content instance already in hand. The content
 instance method still returns a normal user queryset, so downstream
 `.filter()`, `.exclude()`, `.annotate()`, and ordering remain available.
 
-### Inquiry scope
+### Check scope
 
 Queryset-valued content or permission inputs are deliberately deferred. They
 would require explicit ANY/ALL quantifiers, including separate quantifiers when
 both axes are querysets, defined empty-set behavior, and additional
-authorization-policy lockfile rules.
+Trusts lockfile rules.
 
 ### Candidate users
 
@@ -352,12 +354,12 @@ permission lookup. Registered relationship conditions and named filters remain
 inside the applicable branch. Multiple paths and multiple backends OR together;
 duplicate users collapse with `DISTINCT`.
 
-In this implementation snapshot, policy output included a
+In this implementation snapshot, lockfile output included a
 `get_permitted_users` statement for each applicable backend/content pair,
 with candidate-user, permission, content, and named-filter parameter roles
-represented in the generated authorization-policy SQL. These are historical
+represented in the generated lockfile. These are historical
 output details, not a format contract; see the
-[policy-output record](permission-policy-sql.rst). That recorded key is not the
+[lockfile record](trusts-lockfile.rst). That recorded key is not the
 optional manager method `User.objects.permitted(content, perm)`, and
 it is not the existing `permitted` operation, which means user-to-content.
 
@@ -413,7 +415,7 @@ Implementation must cover:
 - an unsupported object-permission backend failing before SQL;
 - database routing and cross-database rejection;
 - zero-SQL construction and one-query evaluation;
-- authorization-policy SQL and lockfile output;
+- Trusts lockfile output;
 - identical content-adapter and default-user-manager-adapter results;
 - preservation of an application's existing user manager and queryset class;
 - Python 3.12--3.14, package, and exact-Zero pairing CI.
@@ -436,13 +438,13 @@ This issue does not add:
 - another spelling of `.authorized()` or Zero's `.permitted()`;
 - a replacement for application admin checks.
 
-Group-derived grants still contribute their member users to this inquiry. The
+Group-derived grants still contribute their member users to this check. The
 excluded “group twin” is a separate result that would return groups rather than
 users.
 
 ### Implementation slices and size
 
-The documentation pass exposed a larger surface than the original 8--13
+The documentation pass exposed a larger API than the original 8--13
 estimate.
 
 - Whole Core ticket: **13--21**
@@ -471,7 +473,7 @@ that owns it.
 
 ### Related work
 
-Issue #185 keeps the broader inquiry map and earlier user-to-content history.
+Issue #185 keeps the broader check map and earlier user-to-content history.
 
 Async dispatch #247 and the GH organization-admin work are independent.
 Most `OrgScopedAdmin` code protects Django admin services such as form

@@ -29,7 +29,7 @@ from management_archive import ships_trusts_management
 
 ROOT = Path(__file__).resolve().parents[1]
 # Exact Zero candidate companion.
-ZERO_HEAD = '6790eafa582044c0b74fbea65a1de3618456b4f1'
+ZERO_HEAD = '997274b70519ffd2874c9c7db1657d817ff98062'
 FORBIDDEN_ZERO_PATHS = (
     'trusts/__init__.py',
     'trusts/apps.py',

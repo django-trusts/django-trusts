@@ -1,7 +1,7 @@
-"""Internal line breaks for policy-lock SQL.
+"""Internal line breaks for lockfile SQL.
 
 The formatter accepts only tokens that Django's SQLite, PostgreSQL, and
-MySQL compilers and ``along=`` SQL emit for policy queries. Anything else
+MySQL compilers and ``along=`` SQL emit for lockfile queries. Anything else
 raises. Breaks are inserted only between accepted tokens. The formatted
 text must tokenize back to that same stream. No formatter library is
 involved. Schema version 1 is unchanged.
@@ -41,7 +41,7 @@ _OPERATORS = ('<=', '>=', '=', '<', '>', '+')
 _STRUCTURAL = frozenset('(),.')
 
 
-def _format_policy_sql(sql):
+def _format_lockfile_sql(sql):
     """Return ``sql`` with predictable breaks between accepted tokens.
 
     Whitespace between tokens is a single space, or a newline and indent
@@ -61,16 +61,16 @@ def _format_policy_sql(sql):
     """
     if not isinstance(sql, str):
         raise TrustsConfigurationError(
-            'Policy SQL formatter expected text, not %s.'
+            'Lockfile formatter expected text, not %s.'
             % type(sql).__name__
         )
-    tokens = _tokenize_policy_sql(sql)
+    tokens = _tokenize_lockfile_sql(sql)
     if not tokens:
         return ''
     _reject_adjacent_strings(sql, tokens)
     formatted = _emit(tokens)
     try:
-        again = _tokenize_policy_sql(formatted)
+        again = _tokenize_lockfile_sql(formatted)
     except TrustsConfigurationError:
         _reject_round_trip(sql)
     if [text for text, _spaced in tokens] != [text for text, _spaced in again]:
@@ -80,7 +80,7 @@ def _format_policy_sql(sql):
 
 def _reject(sql, token, kind):
     raise TrustsConfigurationError(
-        'Policy SQL formatter rejected %s %r in query %r.'
+        'Lockfile formatter rejected %s %r in query %r.'
         % (kind, token, sql)
     )
 
@@ -109,12 +109,12 @@ def _reject_adjacent_strings(sql, tokens):
 
 def _reject_round_trip(sql):
     raise TrustsConfigurationError(
-        'Policy SQL formatter could not preserve the token stream of query %r.'
+        'Lockfile formatter could not preserve the token stream of query %r.'
         % (sql,)
     )
 
 
-def _tokenize_policy_sql(sql):
+def _tokenize_lockfile_sql(sql):
     """Return ``(text, spaced)`` pairs. ``spaced`` is whitespace before."""
     tokens = []
     length = len(sql)

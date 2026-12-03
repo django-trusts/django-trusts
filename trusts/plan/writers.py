@@ -19,12 +19,12 @@ from trusts.plan.conditions import (
 )
 from trusts.plan.grammar import REACHABLE_NAME, Tree
 from trusts.plan.trivalent import (
-    _permission_app_label, grant_q, has_contains, identity_lookup,
+    _permission_app_label, permission_q, has_contains, identity_lookup,
 )
 
 
 class _BoundMember(Value):
-    """Membership value the policy render can label.
+    """Membership value the lockfile render can label.
 
     ``.contains(permission.codename)`` is a request value, not a frozen
     literal. The export compiler reads ``bind`` off the compiled node.
@@ -155,7 +155,7 @@ def _walk_model_path(instance, model, path, *, collection=False):
 
 
 def _permission_attr(perm, path):
-    """One attribute of the permission this inquiry asked for.
+    """One attribute of the permission this check asked for.
 
     A string and a saved row both supply ``app_label`` and ``codename``.
     ``app_label`` is the content type's label, not a column of
@@ -297,7 +297,7 @@ def compile_to_q(node, model, user, perm, user_model=None):
     """
     bindings = _filter_bindings(model, user, perm, user_model)
     if not has_contains(node):
-        return grant_q(node, bindings)
+        return permission_q(node, bindings)
     if _node(node, 'and'):
         return compile_to_q(
             node.left, model, user, perm, user_model,

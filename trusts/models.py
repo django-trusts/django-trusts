@@ -10,67 +10,29 @@ from trusts.errors import TrustsConfigurationError
 from trusts.utils import guard_conditions, guard_permission_string
 
 
-class AuthorizedQuerySet(QuerySet):
-    """Instance-only authorized-row filter. No Django permission codec.
-
-    ``permission`` must be a saved model instance. A string, ``None``,
-    an unsaved row, or a user that is not a model instance returns an
-    empty queryset and does not raise. This method does not parse
-    ``:condition`` and does not call ``get_permission``.
-    An authenticated user who fails a registered user condition receives
-    an empty queryset unless that condition's ``skip_<name>`` keyword is
-    true. ``skip_is_active`` is the keyword for the built-in ``is_active``
-    condition. Anonymous and unauthenticated users receive an empty
-    queryset even when a skip keyword is true. A bad ``skip_`` keyword
-    does the same. The public
-    content-list inquiry is
-    ``PermittedQuerySet.permitted(permission, user, conditions=())``.
-    ``.authorized`` stays this lower-level projection: it does not use
-    that permitted-input validation. It asks each listed backend, in
-    order, and ORs that backend's own grant. A ``skip_<name>`` keyword is
-    checked against the catalog being asked.
-    """
-
-    def authorized(self, user, permission, extra_q=None, backend=None,
-                   **skip_flags):
-        if (
-            not isinstance(permission, Model) or permission.pk is None
-            or not isinstance(user, Model)
-        ):
-            return self.none()
-        return filter_listed(
-            self, user,
-            ask=lambda item, skipped: item.authorized_grant_q(
-                self, user, permission, skipped=skipped),
-            backend=backend, skip_flags=skip_flags, extra_q=extra_q)
-
-
-class AuthorizedManagerMixin:
-    """Add ``authorized()`` without replacing an application's manager."""
-
-    def authorized(self, user, permission, extra_q=None, **skip_flags):
-        return AuthorizedQuerySet.authorized(
-            self.get_queryset(), user, permission, extra_q=extra_q,
-            **skip_flags,
-        )
-
-
 class PermittedQuerySetMixin:
     """Add ``permitted()`` to an application queryset.
 
     Mix this into the queryset, then expose that queryset with
     ``as_manager()`` or ``Manager.from_queryset``. A manager-only mixin
-    cannot serve ``filter(...).permitted(...)``.
+    cannot serve ``filter(...).permitted(...)``. A hand-written manager
+    forwards ``backend``.
     """
 
-    def permitted(self, permission, user, conditions=(), backend=None,
-                  **skip_flags):
+    def permitted(self, user, permission, conditions=(), *, extra_q=None,
+                  backend=None, **skip_flags):
         """Rows in this queryset ``user`` may access for ``permission``.
 
-        ``permission`` is one full ``app_label.codename`` string or one
-        saved ``auth.Permission`` instance. The protected model is
-        ``self.model``. The codename is not parsed to guess a model.
-        ``conditions`` is an exact tuple of queryable names, ANDed.
+        ``user`` is first, matching ``has_perm(user, perm, obj)``.
+        ``permission`` is one full ``app_label.codename`` string, one
+        saved ``auth.Permission``, or one saved application-owned
+        terminal. A terminal that is not ``auth.Permission`` matches by
+        primary key. ``conditions`` is an exact tuple of queryable names,
+        ANDed, for the string and ``auth.Permission`` forms. A non-empty
+        ``conditions`` on an application-owned terminal returns an empty
+        queryset. ``extra_q`` is an optional ``Q`` ANDed in the same
+        statement. The protected model is ``self.model``. The codename
+        is not parsed to guess a model.
         Anonymous users, and users who fail a registered condition unless
         that condition's ``skip_<name>`` keyword is true, receive an empty
         queryset. ``skip_is_active`` is the keyword for the built-in
@@ -83,9 +45,27 @@ class PermittedQuerySetMixin:
         ``AUTHENTICATION_BACKENDS`` order. A catalog that did not
         register this model, or that does not own every selected name,
         contributes nothing and does not raise. When none of them
-        contribute, the queryset is empty. Grants are OR'd. ``backend``
+        contribute, the queryset is empty. Matching permission paths are OR'd. ``backend``
         is one dotted path. There is no active-superuser shortcut.
         """
+        if not isinstance(user, Model):
+            return self.none()
+        if (
+            isinstance(permission, Model)
+            and permission.__class__ is not Permission
+        ):
+            if (
+                isinstance(permission, Permission)
+                or permission.pk is None
+                or conditions
+            ):
+                return self.none()
+            return filter_listed(
+                self, user,
+                ask=lambda item, skipped: item.complete_permission_q(
+                    self, user, permission, skipped=skipped),
+                backend=backend, skip_flags=skip_flags, extra_q=extra_q,
+            )
         model = self.model
         try:
             normalized = _normalize_permitted_permission(
@@ -97,18 +77,19 @@ class PermittedQuerySetMixin:
         binding = _permitted_binding(model, normalized)
         return filter_listed(
             self, user,
-            ask=lambda item, skipped: item.permitted_grant_q(
+            ask=lambda item, skipped: item.permitted_permission_q(
                 self, user, label, skipped=skipped,
                 conditions=conditions, binding=binding, api='permitted'),
-            backend=backend, skip_flags=skip_flags)
+            backend=backend, skip_flags=skip_flags, extra_q=extra_q,
+        )
 
 
 class PermittedQuerySet(PermittedQuerySetMixin, QuerySet):
-    """Concrete queryset for ``permitted(permission, user, conditions=())``."""
+    """Concrete queryset for ``permitted(user, permission, conditions=())``."""
 
 
 class PermittedUsersMixin:
-    """Content-instance adapter for the reverse permission inquiry.
+    """Content-instance adapter for the reverse permission check.
 
     ``content.get_permitted_users(perm)`` asks each listed backend for
     its own user predicate and ORs those predicates. The user model is
@@ -123,7 +104,7 @@ class PermittedUsersMixin:
 class PermittedUsersManagerMixin:
     """Optional adapter on an application's existing user manager.
 
-    ``permitted`` calls the one reverse inquiry. Each listed backend
+    ``permitted`` calls the one reverse query. Each listed backend
     contributes its own predicate. A queryset whose model is not
     ``AUTH_USER_MODEL``, or that is not a queryset, is empty.
     ``backend`` is one dotted path. Stock ``auth.User`` does not
@@ -139,7 +120,6 @@ class PermittedUsersManagerMixin:
 
 
 PermittedManager = Manager.from_queryset(PermittedQuerySet)
-AuthorizedManager = Manager.from_queryset(AuthorizedQuerySet)
 
 
 def _normalize_permitted_permission(permission, *, api):

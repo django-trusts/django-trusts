@@ -1,12 +1,12 @@
 """One condition grammar for register, named filters, and user rules.
 
-The builder is not policy. Each entry point lowers the tree into the
+The builder is not registered rules. Each entry point lowers the tree into the
 nodes it stores. Those nodes hold field paths, normalized constants, and function
 calls, not Django expressions or application callbacks. Ordered
 comparisons are ``lt``, ``le``, ``gt``, and ``ge``. A function call is
 ``call``.
 
-Roots are named roles (``row``, ``inquiry``, ``user``, ``object``,
+Roots are named roles (``row``, ``check``, ``user``, ``object``,
 ``permission``), so a later user-side walk can name a root without a
 second grammar. ``contains`` is a method, not a field hop.
 """
@@ -99,10 +99,10 @@ _OP_LABELS = {
 
 
 def unsupported(what, where='a condition', hint=None):
-    """The one rejection error for every condition surface.
+    """The one rejection error for every condition API.
 
     ``what`` is a tree kind or a plain-English label. ``where`` names
-    the surface.
+    the API.
     """
     message = '%s is not supported in %s.' % (
         _KIND_LABELS.get(what, what), where,
@@ -213,17 +213,17 @@ class Tree(object):
             and self.item == other.item
         )
 
-    def inquiry_partner(self):
+    def check_partner(self):
         """The path matched against the requested permission, or ``None``.
 
-        That is ``path`` in ``inquiry == path``, ``path == inquiry``, and
-        ``path.contains(inquiry)``.
+        That is ``path`` in ``check == path``, ``path == check``, and
+        ``path.contains(check)``.
         """
-        if self.kind == 'contains' and is_inquiry(self.right):
+        if self.kind == 'contains' and is_check(self.right):
             return self.left
-        if self.kind in ('eq', 'ne') and is_inquiry(self.left):
+        if self.kind in ('eq', 'ne') and is_check(self.left):
             return self.right
-        if self.kind in ('eq', 'ne') and is_inquiry(self.right):
+        if self.kind in ('eq', 'ne') and is_check(self.right):
             return self.left
         return None
 
@@ -272,7 +272,7 @@ class Symbol(object):
         right = _operand(member, self._token)
         if not self._path or (
             right.kind == 'field' and not right.path
-            and right.root != 'inquiry'
+            and right.root != 'check'
         ):
             raise _root_rejection()
         return Tree('contains', left=self._field(), right=right)
@@ -418,9 +418,9 @@ def needs_expression(node):
     )
 
 
-def is_inquiry(node):
+def is_check(node):
     """True for the bare requested-permission root of a delegated condition."""
-    return node.kind == 'field' and node.root == 'inquiry' and not node.path
+    return node.kind == 'field' and node.root == 'check' and not node.path
 
 
 def is_predicate(node):

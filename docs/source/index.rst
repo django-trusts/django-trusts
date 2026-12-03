@@ -86,7 +86,7 @@ The application owns its protected content and trust models.
        title = models.CharField(max_length=200)
        confidential = models.BooleanField(default=False)
 
-       # Document.objects.filter(...).permitted(permission, user) chains.
+       # Document.objects.filter(...).permitted(user, permission) chains.
        objects = DocumentQuerySet.as_manager()
 
 
@@ -165,12 +165,11 @@ the same queryset with ``from_queryset``:
 ``PermittedManager = Manager.from_queryset(PermittedQuerySet)`` are the
 concrete forms when no custom queryset is required. Plain
 ``user.has_perm(permission, document)`` object checks do not require
-either one. ``.authorized(user, permission, extra_q=None)`` remains the lower-level instance
-projection. It accepts a permission instance rather than a permission
-string and does not select named conditions. ``.permitted(permission, user,
-conditions=())`` is the public content-list inquiry and keeps the same
-registered user conditions, overrides, and relationship grants as the object
-check.
+either one. ``.permitted(user, permission, conditions=(), *, extra_q=None)``
+is the content-list query. A string or saved ``auth.Permission`` keeps
+the registered user conditions, overrides, and relationship grants as the
+object check. A saved application-owned terminal matches by primary key.
+``extra_q`` is an optional ``Q`` ANDed in the same statement.
 
 ``PermittedUsersMixin`` adds
 ``document.get_permitted_users(permission)``, which returns the users whose
@@ -345,9 +344,9 @@ Permission checks keep the familiar Django spelling:
        document,
    )
 
-The same correlated policy drives object checks, permission enumeration,
-``QuerySet.permitted()``, users from content, and authorization
-policy SQL. The sponsor's authority limits all of those inquiries.
+The same correlated permission rules drive object checks, permission enumeration,
+``QuerySet.permitted()``, users from content, and the lockfile.
+The sponsor's authority limits all of those checks.
 
 Several delegated relationship models may target the same content model. Each
 relationship provides another way to receive permission: its own delegate,
@@ -460,7 +459,7 @@ A relationship-family backend participates only when it has an applicable
 ``auth.Permission`` registration for the queryset model and owns every selected
 name as a queryable condition. Other backends contribute nothing. If none
 own the full set, the queryset is empty before SQL. In
-``authorization_required``, the view is 403 or 404.
+``permission_required``, the view is 403 or 404.
 ``trusts.E008`` is removed. A runtime ``.permitted()`` call uses that
 same ownership rule and does not raise.
 
@@ -519,7 +518,7 @@ The permission may also use Django's string form:
 The result is a lazy queryset of the configured user model. Normal queryset
 operations remain available.
 
-Applications that own their user model may expose the same inquiry on their
+Applications that own their user model may expose the same check on their
 existing user manager:
 
 .. code-block:: python
@@ -555,7 +554,7 @@ does not grow ``permitted``.
 User conditions and overrides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A user condition must hold for every grant. A user override grants the
+A user condition must hold for every grant. A user override permits the
 checked user without an ordinary grant.
 
 The only default condition is ``is_active``, if the field exists.
@@ -576,7 +575,7 @@ Setting the same name replaces that condition. Pass ``None`` to remove it:
 
    registry.set_user_condition("is_active", None)
 
-Use ``skip_<name>=True`` to skip a condition for one Trusts inquiry. For
+Use ``skip_<name>=True`` to skip a condition for one Trusts check. For
 example, inspect an inactive user's grants:
 
 .. code-block:: python
@@ -606,12 +605,12 @@ Protect a view with the Trusts-only primary-key guard:
 
    from django.http import HttpResponse
 
-   from trusts.decorators import authorization_required
+   from trusts.decorators import permission_required
 
    from .models import Document
 
 
-   @authorization_required(
+   @permission_required(
        Document,
        "documents.change_document",
        ("non_confidential",),
@@ -624,9 +623,9 @@ primary-key field. It performs configuration preflight before candidate lookup;
 a missing object produces 404 and an existing unauthorized object produces
 403. Named ``skip_<name>`` values may be passed after ``conditions`` when a
 view deliberately needs one, for example
-``authorization_required(Document, permission, (), skip_is_active=True)``.
+``permission_required(Document, permission, (), skip_is_active=True)``.
 Those values are fixed when the decorator is created and forwarded to the
-Trusts inquiry; they are not selected from request data.
+Trusts check; they are not selected from request data.
 
 Object checks, permission enumeration, queryset filtering, and view protection
 consume the same normalized registrations.
@@ -634,8 +633,8 @@ consume the same normalized registrations.
 Named filters
 -------------
 
-A named filter further constrains an existing permission; it cannot grant
-permission by itself. Register it against the protected model during
+A named filter further constrains an existing permission; it cannot permit
+by itself. Register it against the protected model during
 ``AppConfig.ready()`` with ``registry.add_named_filter(...)``.
 
 Its condition is a three-argument lambda or function: ``u`` is the requesting
@@ -643,7 +642,7 @@ user, ``p`` is the requested permission, and ``o`` is the protected object. It
 must return a supported boolean expression that django-trusts can translate
 into the Django QuerySet used for authorization. The example above registers
 ``non_confidential`` against ``Document.confidential``. Object checks select
-one named filter with the ``:name`` suffix; ``authorization_required`` accepts
+one named filter with the ``:name`` suffix; ``permission_required`` accepts
 a tuple of names. Unsupported expressions fail registration.
 
 .. code-block:: python
@@ -706,7 +705,7 @@ combining them with ``&`` or ``|``.
 
 Conditions combine using SQL three-valued logic: for example, True | Unknown
 is True. An ordinary comparison with a NULL operand or an unreachable field
-evaluates to Unknown. Only a final True grants permission.
+evaluates to Unknown. Only a final True permits the action.
 
 The supported functions come from ``trusts.functions``; Django's own versions
 are rejected by ``register()``. Arguments may be fields, typed constants, or
@@ -735,7 +734,7 @@ expressions can be used in named filters.
 
 Clock precision and time-zone behavior of ``Now()`` follow the database
 backend. An evaluated queryset keeps its cached results; make a fresh
-inquiry to check expiration again.
+check to check expiration again.
 
 Python ``in``, ``and`` / ``or`` / ``not``, unsupported calls, arithmetic,
 and indexing are rejected.
@@ -760,7 +759,7 @@ With ``along=(lambda t: t.node.inherits & t.node.parent, 8)``, a step
 from ``t.node`` to its parent requires ``t.node.inherits`` to be True. For example, ``along=("parent", 8)`` on
 ``registry.register`` applies the same bounded walk to object checks,
 permitted-content querysets, permission enumeration, users from content, and
-authorization-policy output. See the `bounded-reach
+lockfile output. See the `bounded-reach
 security audit
 <https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#bounded-inherited-relationships>`_
 for the recursive query, the condition, and the database boundaries.
@@ -789,32 +788,32 @@ An example Windows declaration lives in
 `django-trusts-windows-acl
 <https://github.com/django-trusts/django-trusts-windows-acl>`_.
 
-Permission policy in SQL
-------------------------
+Trusts lockfile
+---------------
 
-django-trusts can render its registered authorization policy as reviewable
+django-trusts can render its registered Trusts lockfile as reviewable
 output containing generated parameterized SQL:
 
 .. code-block:: console
 
-   python manage.py trusts_policy_sql
+   python manage.py trusts_lockfile
 
-A host app opts in with ``management/commands/trusts_policy_sql.py``:
+A host app opts in with ``management/commands/trusts_lockfile.py``:
 
 .. code-block:: python
 
-   from trusts.inspect.commands import PolicySqlCommand as Command
+   from trusts.inspect.commands import LockfileCommand as Command
 
 This output is for examining the queries and noticing changes. It is not a
 public file format or an input API. Write the output to a lockfile:
 
 .. code-block:: console
 
-   python manage.py trusts_policy_sql --lock
+   python manage.py trusts_lockfile --lock
 
 The Django model check ``trusts.E009`` compares the generated bytes with the
 committed lockfile when the conventional file exists or
-``TRUSTS_POLICY_LOCKFILE`` selects an explicit absolute path. Run
+``TRUSTS_LOCKFILE`` selects an explicit absolute path. Run
 ``python manage.py check`` in CI and before deployment.
 
 .. note::
@@ -867,7 +866,7 @@ the Django query structure required by the rewrite, django-trusts keeps the
 plain SQL and logs a warning.
 
 See the `lockfile security audit guide
-<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#authorization-policy-sql-and-lockfile>`_ for the
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#trusts-lockfile>`_ for the
 renderer, dependency, connection, and enforcement boundaries.
 
 Reference implementations

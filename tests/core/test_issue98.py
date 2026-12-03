@@ -11,7 +11,7 @@ from django.test import TestCase, TransactionTestCase
 from django.test.utils import isolate_apps
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.models import AuthorizedManager
+from trusts.models import PermittedManager
 from tests.support import listed_relationship, built_catalog, compiler
 
 
@@ -57,7 +57,7 @@ def _gh_models():
     class Repository(models.Model):
         organization = models.ForeignKey(Owner, related_name='repositories', on_delete=models.CASCADE)
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -129,7 +129,7 @@ def _to_field_models(*, match):
 
     class Document(models.Model):
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -373,12 +373,12 @@ class ClosedPredicateAuthorizationTest(TransactionTestCase):
         with self.assertNumQueries(1):
             via_obj = built_catalog(self.registry).has_permission(principal, obj, operation)
         with self.assertNumQueries(1):
-            via_list = obj in list(built_catalog(self.registry).filter_authorized(self.Repository.objects.filter(pk=obj.pk), principal, operation))
+            via_list = obj in list(built_catalog(self.registry).filter_permitted(self.Repository.objects.filter(pk=obj.pk), principal, operation))
         with listed_relationship(self._handles()):
             with self.assertNumQueries(1):
-                via_manager = obj in list(self.Repository.objects.filter(pk=obj.pk).authorized(principal, operation))
+                via_manager = obj in list(self.Repository.objects.filter(pk=obj.pk).permitted(principal, operation))
             with self.assertNumQueries(1):
-                via_exists = self.Repository.objects.filter(pk=obj.pk).authorized(principal, operation).exists()
+                via_exists = self.Repository.objects.filter(pk=obj.pk).permitted(principal, operation).exists()
         enumerated = {row.pk for row in built_catalog(self.registry).permissions_for(principal, obj)}
         self.assertEqual(via_obj, expected)
         self.assertEqual(via_list, expected)
@@ -435,24 +435,24 @@ class ClosedPredicateAuthorizationTest(TransactionTestCase):
 
     def test_query_construction_is_lazy_and_fixed_count(self):
         with self.assertNumQueries(0):
-            qs = built_catalog(self.registry).filter_authorized(self.Repository.objects.all(), self.member, self.read)
+            qs = built_catalog(self.registry).filter_permitted(self.Repository.objects.all(), self.member, self.read)
             enumerated = built_catalog(self.registry).permissions_for(self.member, self.repo_a)
         self.assertIsInstance(qs, QuerySet)
         self.assertIsInstance(enumerated, QuerySet)
         self.assertIsNone(qs._result_cache)
         with self.assertNumQueries(1):
             self.assertEqual(_pks(qs), {self.repo_a.pk})
-        page = built_catalog(self.registry).filter_authorized(self.Repository.objects.order_by('pk'), self.member, self.read)[:1]
+        page = built_catalog(self.registry).filter_permitted(self.Repository.objects.order_by('pk'), self.member, self.read)[:1]
         with self.assertNumQueries(1):
             self.assertEqual(list(page), [self.repo_a])
-        sql = str(built_catalog(self.registry).filter_authorized(self.Repository.objects.all(), self.member, self.read).query).lower().replace('_', '').replace('"', '')
+        sql = str(built_catalog(self.registry).filter_permitted(self.Repository.objects.all(), self.member, self.read).query).lower().replace('_', '').replace('"', '')
         self.assertIn('exists', sql)
         self.assertIn('teamrepogrant', sql)
 
     def test_unregistered_content_fails_closed(self):
         empty = compiler()
         self.assertFalse(built_catalog(empty).has_permission(self.member, self.repo_a, self.read))
-        missing = built_catalog(empty).filter_authorized(self.Repository.objects.all(), self.member, self.read)
+        missing = built_catalog(empty).filter_permitted(self.Repository.objects.all(), self.member, self.read)
         self.assertEqual(list(missing), [])
         self.assertEqual(list(built_catalog(empty).permissions_for(self.member, self.repo_a)), [])
 
@@ -483,4 +483,4 @@ class ClosedPredicateEqualToFieldAuthorizationTest(TransactionTestCase):
         with self.assertNumQueries(1):
             self.assertFalse(built_catalog(self.registry).has_permission(self.holder, self.doc_other, self.read))
         with self.assertNumQueries(1):
-            self.assertEqual(_pks(built_catalog(self.registry).filter_authorized(self.Document.objects.all(), self.holder, self.read)), {self.doc_same.pk})
+            self.assertEqual(_pks(built_catalog(self.registry).filter_permitted(self.Document.objects.all(), self.holder, self.read)), {self.doc_same.pk})

@@ -1,4 +1,4 @@
-"""One placeholder per inquiry value, and ``is_active`` in the statement (#300)."""
+"""One placeholder per check value, and ``is_active`` in the statement (#300)."""
 import json
 import re
 import yaml
@@ -20,9 +20,9 @@ import trusts.plan.rewrites as bind_once_module
 from trusts.plan.rewrites import BIND_ALIAS, BindRef, BindTable, SqlInt, bind_once, strip_exists_marker, trusts_bind_once
 from trusts.plan.walk import _render_reach_sql
 from trusts.errors import TrustsConfigurationError
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 from trusts.plan.users import _trusts_eligibility_q
-from tests.support import render_configured_policy, built_catalog, compiler
+from tests.support import render_configured_lockfile, built_catalog, compiler
 from django.contrib.auth import get_user_model
 
 
@@ -45,7 +45,7 @@ def _lockfile_constant(token):
 
 
 def _document_rows():
-    document = yaml.safe_load(render_configured_policy(_document_handle()))
+    document = yaml.safe_load(render_configured_lockfile(_document_handle()))
     return document['backends'][0]['contents'][0]
 
 def _repeat_count(params):
@@ -118,11 +118,11 @@ class Issue300BooleanFieldTest(KernelHostRequiredMixin, TestCase):
         content_type = ContentType.objects.get_for_model(Document)
         permission, _created = Permission.objects.get_or_create(content_type=content_type, codename='change_document', defaults={'name': 'Can change document'})
         with self.assertNumQueries(0):
-            self.assertEqual(list(Document.objects.authorized(Authenticated(), permission)), [])
+            self.assertEqual(list(Document.objects.permitted(Authenticated(), permission)), [])
         handle = _document_handle()
         content = GuideDocument(title='note-300', pk=1)
-        self.assertIsNone(granted(built_catalog(handle), content, None, permission))
-        self.assertIsNone(granted(built_catalog(handle), content, object(), permission))
+        self.assertIsNone(permission_q(built_catalog(handle), content, None, permission))
+        self.assertIsNone(permission_q(built_catalog(handle), content, object(), permission))
 
 class Issue300BindOnceTest(SimpleTestCase):
 
@@ -305,7 +305,7 @@ class Issue300ShapeFallbackTest(TestCase):
         self.assertNotIn(outsider, list(returned))
         self.assertEqual(returned.exists(), plain_bound.exists())
 
-    def test_unexpected_shape_records_the_plain_policy_sql(self):
+    def test_unexpected_shape_records_the_plain_lockfile_sql(self):
         with override_settings(TRUSTS_SQL_BIND_ONCE=False):
             plain = _document_rows()
         old = Query.combined_queries
@@ -412,9 +412,9 @@ class Issue300UserAnnotationTest(TransactionTestCase):
             handle.register(trust=NoteGrant, user='user', permission='permission', content='note')
             candidates = Note.objects.annotate(a=Value(1, output_field=CharField()))
             with override_settings(TRUSTS_SQL_BIND_ONCE=False):
-                plain = built_catalog(handle).filter_authorized(candidates, user, permission)
+                plain = built_catalog(handle).filter_permitted(candidates, user, permission)
                 plain_values = list(plain.values_list('a', flat=True))
-            bound = built_catalog(handle).filter_authorized(candidates, user, permission)
+            bound = built_catalog(handle).filter_permitted(candidates, user, permission)
             bound_values = list(bound.values_list('a', flat=True))
             self.assertEqual(plain_values, ['1'])
             self.assertEqual(bound_values, ['1'])
@@ -466,20 +466,20 @@ class Issue300AlongRetargetFallbackTest(TransactionTestCase):
             candidates = RetargetNode.objects.order_by('pk')
             with patch('trusts.plan.recursions._render_reach_sql', _render_parenthesized_depth):
                 with override_settings(TRUSTS_SQL_BIND_ONCE=False):
-                    plain = built_catalog(handle).filter_authorized(candidates, user, permission)
+                    plain = built_catalog(handle).filter_permitted(candidates, user, permission)
                     plain_rows = list(plain)
                     plain_sql = plain.query.sql_with_params()
                     plain_has = built_catalog(handle).has_perm(user, '%s.%s' % (permission.content_type.app_label, permission.codename), node)
-                    plain_doc = yaml.safe_load(render_configured_policy(handle))
+                    plain_doc = yaml.safe_load(render_configured_lockfile(handle))
                 bind_once_module._warned = False
                 with self.assertLogs('trusts', level='WARNING') as logs:
-                    bound = built_catalog(handle).filter_authorized(candidates, user, permission)
+                    bound = built_catalog(handle).filter_permitted(candidates, user, permission)
                     bound_rows = list(bound)
                     bound_sql = bound.query.sql_with_params()
                     bound_has = built_catalog(handle).has_perm(user, '%s.%s' % (permission.content_type.app_label, permission.codename), node)
-                    bound_doc = yaml.safe_load(render_configured_policy(handle))
-                    list(built_catalog(handle).filter_authorized(candidates, user, permission))
-                    render_configured_policy(handle)
+                    bound_doc = yaml.safe_load(render_configured_lockfile(handle))
+                    list(built_catalog(handle).filter_permitted(candidates, user, permission))
+                    render_configured_lockfile(handle)
             self.assertEqual(len(logs.records), 1)
             message = logs.records[0].getMessage()
             self.assertIn('TrustsConfigurationError', message)
@@ -535,12 +535,12 @@ class Issue300ManagerAnnotationTest(SimpleTestCase):
                     handle = compiler(path='documents.backends.ReviewBackend')
                     handle.register(trust=ReviewGrant, user='user', permission='permission', content='document')
                     handle.add_named_filter(ReviewDocument, 'published', _published)
-                    document = yaml.safe_load(render_configured_policy(handle))
+                    document = yaml.safe_load(render_configured_lockfile(handle))
                     content = document['backends'][0]['contents'][0]
                     permitted = content['permitted']
                     named = content['named_filters'][0]
                     user = User(pk=1)
-                    raw_sql, raw_params = built_catalog(handle)._string_content_grant(
+                    raw_sql, raw_params = built_catalog(handle)._string_permitted(
                         ReviewDocument, user, 'documents.change_reviewdocument',
                     ).query.sql_with_params()
                     self._assert_cardinality_and_order(permitted, raw_params)

@@ -87,7 +87,7 @@ class ExactCodenameStringResolutionTest(KernelHostRequiredMixin, TestCase):
                 else:
                     self.assertNotIn(self.alice.pk, listed)
                 rows = set(
-                    self.docs.permitted(perm, self.alice).values_list('pk', flat=True),
+                    self.docs.permitted(self.alice, perm).values_list('pk', flat=True),
                 )
                 if allowed:
                     self.assertIn(self.doc.pk, rows)
@@ -123,6 +123,6 @@ class ExactCodenameStringResolutionTest(KernelHostRequiredMixin, TestCase):
             set(self.users.permitted(self.doc, self.approve).values_list('pk', flat=True)),
         )
         self.assertEqual(
-            set(self.docs.permitted(self.approve, self.bob).values_list('pk', flat=True)),
+            set(self.docs.permitted(self.bob, self.approve).values_list('pk', flat=True)),
             set(),
         )

@@ -7,7 +7,7 @@
 `django-trusts` is a Django permission system for object-level authorization.
 It integrates with Django's authentication backend interface, allowing
 applications to use familiar checks such as
-`user.has_perm(permission, object)` while defining authorization policies
+`user.has_perm(permission, object)` while defining permission rules
 with ordinary Django models.
 
 ## How permissions are represented

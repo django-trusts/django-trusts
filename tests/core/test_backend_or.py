@@ -22,7 +22,7 @@ from tests.core.pair_beta.backends import PairBetaBackend
 from tests.core.pair_beta.models import Binder, Page, PageDirect, PageGrant
 from tests.support import compiler, push_catalog
 from trusts.compile.appbuild import build_app_catalog
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 from trusts.errors import TrustsConfigurationError
 from trusts.models import PermittedUsersManagerMixin
 
@@ -46,7 +46,7 @@ class _BrokenTrusts:
 
 
 def _grant_users():
-    """User manager that mixes in the Trusts reverse inquiry."""
+    """User manager that mixes in the Trusts reverse query."""
     User = get_user_model()
 
     class GrantUsers(PermittedUsersManagerMixin, User._default_manager.__class__):
@@ -207,18 +207,18 @@ class ListedBackendOrTest(TestCase):
                 self._user_pks(self.note, backend=BETA), {self.other.pk},
             )
             self.assertEqual(
-                set(Note.objects.permitted(self.note_code, self.holder)),
+                set(Note.objects.permitted(self.holder, self.note_code)),
                 {self.note},
             )
             self.assertEqual(
                 set(Note.objects.permitted(
-                    self.note_code, self.holder, backend=BETA,
+                    self.holder, self.note_code, backend=BETA,
                 )),
                 set(),
             )
             self.assertEqual(
                 set(Note.objects.permitted(
-                    self.note_code, self.other, backend=ALPHA,
+                    self.other, self.note_code, backend=ALPHA,
                 )),
                 set(),
             )
@@ -253,21 +253,21 @@ class ListedBackendOrTest(TestCase):
                 ),
             )
             self.assertEqual(
-                set(Page.objects.permitted(self.page_code, self.holder)),
+                set(Page.objects.permitted(self.holder, self.page_code)),
                 {self.root_page, self.child_page},
             )
             self.assertEqual(
                 set(Page.objects.permitted(
-                    self.page_code, self.holder, backend=ALPHA,
+                    self.holder, self.page_code, backend=ALPHA,
                 )),
                 set(),
             )
             self.assertEqual(
-                set(Page.objects.authorized(self.holder, self.page_perm)),
+                set(Page.objects.permitted(self.holder, self.page_perm)),
                 {self.root_page, self.child_page},
             )
             self.assertEqual(
-                set(Page.objects.authorized(
+                set(Page.objects.permitted(
                     self.holder, self.page_perm, backend=ALPHA,
                 )),
                 set(),
@@ -296,12 +296,12 @@ class ListedBackendOrTest(TestCase):
         with _listed(alpha, beta):
             self.assertEqual(
                 set(Note.objects.permitted(
-                    self.note_code, self.holder, backend=ALPHA,
+                    self.holder, self.note_code, backend=ALPHA,
                 )),
                 {self.note},
             )
             with self.assertRaises(TypeError):
-                Note.objects.permitted(self.note_code, self.holder, backend=PairAlphaBackend)
+                Note.objects.permitted(self.holder, self.note_code, backend=PairAlphaBackend)
             loaded = import_string(ALPHA)()
             self.assertTrue(loaded.has_perm(self.holder, self.note_code, self.note))
 
@@ -351,13 +351,13 @@ class ListedBackendOrTest(TestCase):
                 ))
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        self.note_code, self.holder, skip_staff=True,
+                        self.holder, self.note_code, skip_staff=True,
                     )),
                     {self.note},
                 )
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        self.note_code, self.holder, backend=ALPHA,
+                        self.holder, self.note_code, backend=ALPHA,
                         skip_staff=True,
                     )),
                     {self.note},
@@ -376,7 +376,7 @@ class ListedBackendOrTest(TestCase):
                 )
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        self.note_code, self.holder, skip_staff='no',
+                        self.holder, self.note_code, skip_staff='no',
                     )),
                     set(),
                 )
@@ -568,14 +568,14 @@ class ListedBackendOrTest(TestCase):
         for name in denied:
             self.assertFalse(backends[name]().has_perm(self.holder, code, obj))
             self.assertEqual(set(model.objects.permitted(
-                code, self.holder, backend=paths[name],
+                self.holder, code, backend=paths[name],
             )), set())
-            self.assertEqual(set(model.objects.authorized(
+            self.assertEqual(set(model.objects.permitted(
                 self.holder, perm, backend=paths[name],
             )), set())
             self.assertEqual(prefixes(backend=paths[name]), set())
             self.assertNotIn(self.holder, set(self._users(obj, backend=paths[name])))
-            guard = authorization_required(model, code, backend=paths[name])(
+            guard = permission_required(model, code, backend=paths[name])(
                 lambda request, pk: 'ok',
             )
             with self.assertRaises(PermissionDenied):
@@ -586,14 +586,14 @@ class ListedBackendOrTest(TestCase):
             if backend is not None:
                 self.assertTrue(backend().has_perm(self.holder, code, obj))
             self.assertEqual(set(model.objects.permitted(
-                code, self.holder, backend=path,
+                self.holder, code, backend=path,
             )), {obj} if obj is self.note else {self.root_page, self.child_page})
-            self.assertIn(obj, set(model.objects.authorized(
+            self.assertIn(obj, set(model.objects.permitted(
                 self.holder, perm, backend=path,
             )))
             self.assertIn(self.holder, set(self._users(obj, backend=path)))
             self.assertTrue(prefixes(backend=path))
-            guard = authorization_required(model, code, backend=path)(
+            guard = permission_required(model, code, backend=path)(
                 lambda request, pk: 'ok',
             )
             self.assertEqual(guard(_request(self.holder), pk=obj.pk), 'ok')

@@ -12,7 +12,7 @@ class TrustsMixinRequired(ImproperlyConfigured):
 
 
 class PermissionConditionError(TrustsConfigurationError):
-    """Malformed condition grammar on every registration surface.
+    """Malformed condition grammar on every registration API.
 
     Fail closed: never ignore the condition and return the underlying grant.
     """
