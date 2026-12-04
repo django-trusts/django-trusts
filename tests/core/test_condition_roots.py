@@ -16,6 +16,7 @@ from django.test.utils import isolate_apps
 from tests.core.test_via_walk import _add_user_column, _attach_manager
 from tests.support import compiler, published_class_catalog
 from trusts.backends import TrustModelBackendMixin
+from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.models import PermittedQuerySet, PermittedUsersMixin
 
 
@@ -374,3 +375,324 @@ class ConditionRootOutcomeTest(TransactionTestCase):
             self.alice: set(),
             self.bob: reached,
         })
+
+    def test_null_rank_negation_does_not_grant(self):
+        """``rank != 1`` is the negation of ``rank == 1``.
+
+        A NULL rank is unknown, so the row must not gain the permission.
+        ``~(rank == 1)`` is rejected: Python ``not (None == 1)`` is true.
+        """
+        two = self._item(2)
+        self.Grant.objects.create(
+            user=self.alice, item=two, permission=self.change,
+        )
+        handle = compiler(path='tests.core.condition-roots.ne-rank')
+        handle.add_named_filter(
+            self.Item, 'not_one', lambda u, p, o: o.rank != 1,
+        )
+        handle.register(
+            trust=self.Grant, user='user', permission='permission',
+            content='item',
+        )
+        self._agree(
+            handle, '%s:not_one' % self.code,
+            {self.alice: {two.pk}, self.bob: set()},
+            conditions=('not_one',),
+        )
+        row = self._open(
+            'row-ne-rank', condition=lambda row: row.item.rank != 1,
+        )
+        self._agree(row, self.code, {
+            self.alice: {two.pk},
+            self.bob: set(),
+        })
+        # The grant row is always included. The NULL child is not.
+        self.blank.rank = 1
+        self.blank.save(update_fields=['rank'])
+        self.child.rank = None
+        self.child.save(update_fields=['rank'])
+        self.Grant.objects.exclude(user=self.alice, item=self.blank).delete()
+        low = self._item(2, self.blank)
+        along = self._open('along-ne-rank', along=(
+            lambda row: (row.item.rank != 1) & row.item.parent,
+            4,
+        ))
+        self._agree(along, self.code, {
+            self.alice: {self.blank.pk, low.pk},
+            self.bob: set(),
+        })
+        rejected = compiler(path='tests.core.condition-roots.tilde-rank')
+        with self.assertRaises(PermissionConditionError) as caught:
+            rejected.add_named_filter(
+                self.Item, 'tilde', lambda u, p, o: ~(o.rank == 1),
+            )
+        self.assertIn("'~' on a comparison", str(caught.exception))
+
+    def test_or_with_a_null_side(self):
+        two = self._item(2)
+        self.Grant.objects.create(
+            user=self.alice, item=two, permission=self.change,
+        )
+        for item in (self.blank, self.one, self.child, two):
+            self.Grant.objects.create(
+                user=self.bob, item=item, permission=self.change,
+            )
+        handle = compiler(path='tests.core.condition-roots.or-null')
+        handle.add_named_filter(
+            self.Item, 'one_or_null',
+            lambda u, p, o: (o.rank == 1) | (o.rank == None),  # noqa: E711
+        )
+        handle.add_named_filter(
+            self.Item, 'one_or_two',
+            lambda u, p, o: (o.rank == 1) | (o.rank == 2),
+        )
+        handle.add_named_filter(
+            self.Item, 'mark_or_null',
+            lambda u, p, o: (u.root_mark == True) | (u.root_mark == None),  # noqa: E712, E711
+        )
+        handle.register(
+            trust=self.Grant, user='user', permission='permission',
+            content='item',
+        )
+        seen = {self.blank.pk, self.one.pk, self.child.pk, two.pk}
+        self._agree(
+            handle, '%s:one_or_null' % self.code,
+            {self.alice: {self.blank.pk, self.one.pk, self.child.pk},
+             self.bob: {self.blank.pk, self.one.pk, self.child.pk}},
+            conditions=('one_or_null',),
+        )
+        self._agree(
+            handle, '%s:one_or_two' % self.code,
+            {self.alice: {self.one.pk, self.child.pk, two.pk},
+             self.bob: {self.one.pk, self.child.pk, two.pk}},
+            conditions=('one_or_two',),
+        )
+        self._agree(
+            handle, '%s:mark_or_null' % self.code,
+            {self.alice: seen, self.bob: set()},
+            conditions=('mark_or_null',),
+        )
+        row = self._open('row-or-null', condition=lambda row: (
+            (row.item.rank == 1) | (row.item.rank == None)  # noqa: E711
+        ))
+        self._agree(row, self.code, {
+            self.alice: {self.blank.pk, self.one.pk, self.child.pk},
+            self.bob: {self.blank.pk, self.one.pk, self.child.pk},
+        })
+        self.blank.rank = 2
+        self.blank.save(update_fields=['rank'])
+        self.child.rank = None
+        self.child.save(update_fields=['rank'])
+        self.Grant.objects.all().delete()
+        self.Grant.objects.create(
+            user=self.alice, item=self.blank, permission=self.change,
+        )
+        along = self._open('along-or-null', along=(
+            lambda row: (
+                ((row.item.rank == 1) | (row.item.rank == None))  # noqa: E711
+                & row.item.parent
+            ),
+            4,
+        ))
+        self._agree(along, self.code, {
+            self.alice: {self.blank.pk, self.child.pk},
+            self.bob: set(),
+        })
+
+    def test_ordered_compare_against_null(self):
+        zero = self._item(0)
+        two = self._item(2)
+        for item in (zero, two):
+            self.Grant.objects.create(
+                user=self.alice, item=item, permission=self.change,
+            )
+        handle = compiler(path='tests.core.condition-roots.ordered')
+        builders = {
+            'lt': (lambda u, p, o: o.rank < 1, {zero.pk}),
+            'le': (lambda u, p, o: o.rank <= 1, {zero.pk, self.one.pk, self.child.pk}),
+            'gt': (lambda u, p, o: o.rank > 1, {two.pk}),
+            'ge': (lambda u, p, o: o.rank >= 1, {self.one.pk, self.child.pk, two.pk}),
+        }
+        for code, (builder, _want) in builders.items():
+            handle.add_named_filter(self.Item, code, builder)
+        handle.register(
+            trust=self.Grant, user='user', permission='permission',
+            content='item',
+        )
+        for code, (_builder, want) in builders.items():
+            self._agree(
+                handle, '%s:%s' % (self.code, code),
+                {self.alice: want, self.bob: set()},
+                conditions=(code,),
+            )
+        rejected = compiler(path='tests.core.condition-roots.ordered-null')
+        with self.assertRaises(PermissionConditionError) as caught:
+            rejected.add_named_filter(
+                self.Item, 'lt_none', lambda u, p, o: o.rank < None,
+            )
+        self.assertIn('NULL does not grant', str(caught.exception))
+        user_rule = compiler(path='tests.core.condition-roots.ordered-user')
+        with self.assertRaises(PermissionConditionError) as caught:
+            user_rule.set_user_condition('young', lambda u: u.id < 1)
+        self.assertIn('Ordered comparison', str(caught.exception))
+        self.Grant.objects.exclude(user=self.alice, item=self.blank).delete()
+        self.blank.rank = 5
+        self.blank.save(update_fields=['rank'])
+        self.child.rank = None
+        self.child.save(update_fields=['rank'])
+        low = self._item(0, self.blank)
+        along = self._open('along-lt', along=(
+            lambda row: (row.item.rank < 1) & row.item.parent,
+            4,
+        ))
+        self._agree(along, self.code, {
+            self.alice: {self.blank.pk, low.pk},
+            self.bob: set(),
+        })
+
+    def test_via_or_that_does_not_mention_user(self):
+        self.alice.via_manager = self.bob
+        self.alice.save(update_fields=['via_manager'])
+        self.Grant.objects.all().delete()
+        self.Grant.objects.create(
+            user=self.bob, item=self.one, permission=self.change,
+        )
+        pruned = compiler(path='tests.core.condition-roots.via-or-object')
+        pruned.add_named_filter(
+            self.Item, 'ranks',
+            lambda u, p, o: (o.rank == 1) | (o.rank == 2),
+        )
+        pruned.register(
+            trust=self.Grant, user='user', permission='permission',
+            content='item',
+            via=(lambda row: row.user.via_manager, 4),
+        )
+        reached = {self.one.pk}
+        self._agree(
+            pruned, '%s:ranks' % self.code,
+            {self.alice: reached, self.bob: reached},
+            conditions=('ranks',),
+        )
+        mixed = compiler(path='tests.core.condition-roots.via-or-mixed')
+        mixed.add_named_filter(
+            self.Item, 'mixed',
+            lambda u, p, o: (o.rank == 1) | (u.root_mark == None),  # noqa: E711
+        )
+        with self.assertRaises(TrustsConfigurationError) as caught:
+            mixed.register(
+                trust=self.Grant, user='user', permission='permission',
+                content='item',
+                via=(lambda row: row.user.via_manager, 4),
+            )
+        self.assertIn('via named filter', str(caught.exception))
+
+    def test_reverse_or_keeps_a_live_arm_when_contains_is_empty(self):
+        for item in (self.blank, self.one, self.child):
+            self.Grant.objects.create(
+                user=self.bob, item=item, permission=self.change,
+            )
+        handle = compiler(path='tests.core.condition-roots.reverse-empty')
+        handle.add_named_filter(
+            self.Item, 'or_empty',
+            lambda u, p, o: (
+                u.groups.contains(None) | (u.root_mark == None)  # noqa: E711
+            ),
+        )
+        handle.add_named_filter(
+            self.Item, 'and_empty',
+            lambda u, p, o: (
+                u.groups.contains(None) & (u.root_mark == None)  # noqa: E711
+            ),
+        )
+        handle.register(
+            trust=self.Grant, user='user', permission='permission',
+            content='item',
+        )
+        seen = {self.blank.pk, self.one.pk, self.child.pk}
+        self._agree(
+            handle, '%s:or_empty' % self.code,
+            {self.alice: seen, self.bob: set()},
+            conditions=('or_empty',),
+        )
+        self._agree(
+            handle, '%s:and_empty' % self.code,
+            {self.alice: set(), self.bob: set()},
+            conditions=('and_empty',),
+        )
+
+    def test_relation_ne_against_the_requested_permission(self):
+        other = Permission.objects.create(
+            content_type=self.change.content_type,
+            codename='view_rootitem',
+            name='Can view root item',
+        )
+
+        class Bridge(models.Model):
+            item = models.ForeignKey(self.Item, on_delete=models.CASCADE)
+            delegate = models.ForeignKey(
+                self.User, on_delete=models.CASCADE, related_name='+',
+            )
+            sponsor = models.ForeignKey(
+                self.User, on_delete=models.CASCADE, related_name='+',
+            )
+            mark = models.ForeignKey(
+                Permission, null=True, on_delete=models.CASCADE,
+                related_name='+',
+            )
+
+            class Meta:
+                app_label = 'trusts_tests'
+                db_table = 'rootcond_bridge'
+
+        with connection.schema_editor() as editor:
+            editor.create_model(Bridge)
+        self.addCleanup(self._drop, Bridge)
+        Bridge.objects.create(
+            item=self.blank, delegate=self.bob, sponsor=self.alice, mark=None,
+        )
+        Bridge.objects.create(
+            item=self.one, delegate=self.bob, sponsor=self.alice, mark=other,
+        )
+        Bridge.objects.create(
+            item=self.child, delegate=self.bob, sponsor=self.alice,
+            mark=self.change,
+        )
+        handle = self._open('row-ne-perm')
+        handle.register(
+            trust=Bridge, delegate='delegate', sponsor='sponsor',
+            content='item',
+            condition=lambda row, permission: row.mark != permission,
+        )
+        held = {self.blank.pk, self.one.pk, self.child.pk}
+        self._agree(handle, self.code, {
+            self.alice: held,
+            self.bob: {self.one.pk},
+        })
+
+    def test_validation_reports_the_first_error_on_a_node(self):
+        handle = compiler(path='tests.core.condition-roots.errors')
+        with self.assertRaises(PermissionConditionError) as caught:
+            handle.add_named_filter(
+                self.Item, 'missing_and_null',
+                lambda u, p, o: o.missing < None,
+            )
+        self.assertIn("missing field 'missing'", str(caught.exception))
+        self.assertNotIn('NULL does not grant', str(caught.exception))
+        with self.assertRaises(PermissionConditionError) as caught:
+            handle.add_named_filter(
+                self.Item, 'left_then_right',
+                lambda u, p, o: o.missing == o.gone,
+            )
+        self.assertIn("missing field 'missing'", str(caught.exception))
+        self.assertNotIn('gone', str(caught.exception))
+        with self.assertRaises(PermissionConditionError) as caught:
+            handle.set_user_condition('young', lambda u: u.missing < 1)
+        self.assertIn('Ordered comparison', str(caught.exception))
+        self.assertNotIn('missing', str(caught.exception))
+        with self.assertRaises(PermissionConditionError) as caught:
+            self._open(
+                'row-first-error',
+                condition=lambda row: row.item.nope < None,
+            )
+        self.assertIn("path 'nope'", str(caught.exception))
+        self.assertNotIn('NULL does not grant', str(caught.exception))
