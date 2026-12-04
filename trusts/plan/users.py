@@ -26,7 +26,7 @@ from trusts.utils import parse_perm_code
 from trusts.plan.contents import _as_q
 from trusts.plan.relations import _bound_permission_identity, bind_checked_user
 from trusts.plan.grammar import Tree
-from trusts.plan.trivalent import permission_q, has_contains, identity_lookup
+from trusts.plan.trivalent import Query, identity_lookup, lower
 
 
 def _reverse_checked(plan, exists, user_model, permission, content, values,
@@ -123,7 +123,17 @@ def _named_filter_q(named_filters, content, code, singular, user_model):
     if stored is None:
         return None
     _model, expr = stored
-    return _condition_outcome(expr, content, singular, user_model)
+    return lower(expr, Query(
+        _reverse_bindings(content, singular, user_model),
+        lambda item: _contains_outcome(
+            item, content, singular, user_model,
+        ),
+        # A non-tree is not one predicate here: it fails closed below.
+        scalar=lambda node: isinstance(node, Tree),
+        join_and=_drop_and,
+        join_or=_drop_or,
+        reject=_reverse_reject,
+    ))
 
 
 def _reverse_bindings(content, singular, user_model):
@@ -134,41 +144,25 @@ def _reverse_bindings(content, singular, user_model):
     }
 
 
-def _condition_outcome(expr, content, singular, user_model):
-    if isinstance(expr, Tree) and not has_contains(expr):
-        return permission_q(
-            expr, _reverse_bindings(content, singular, user_model),
-        )
-    if isinstance(expr, Tree) and expr.kind == 'and':
-        return _combine_and(
-            _condition_outcome(expr.left, content, singular, user_model),
-            _condition_outcome(expr.right, content, singular, user_model),
-        )
-    if isinstance(expr, Tree) and expr.kind == 'or':
-        return _combine_or(
-            _condition_outcome(expr.left, content, singular, user_model),
-            _condition_outcome(expr.right, content, singular, user_model),
-        )
-    if isinstance(expr, Tree) and expr.kind == 'contains':
-        return _contains_outcome(expr, content, singular, user_model)
-    raise TrustsConfigurationError(
-        'Reverse permission query cannot compile permission condition %r.'
-        % (expr,)
-    )
-
-
-def _combine_and(left, right):
+def _drop_and(left, right):
     if left is None or right is None:
         return None
     return left & right
 
 
-def _combine_or(left, right):
+def _drop_or(left, right):
     if left is None:
         return right
     if right is None:
         return left
     return left | right
+
+
+def _reverse_reject(node):
+    raise TrustsConfigurationError(
+        'Reverse permission query cannot compile permission condition %r.'
+        % (node,)
+    )
 
 
 def _contains_outcome(expr, content, singular, user_model):

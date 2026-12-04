@@ -12,7 +12,7 @@ from django.db.models import F, Model, Q
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
-from trusts.plan.conditions import ModelIdentity
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.trivalent import (
     Expr,

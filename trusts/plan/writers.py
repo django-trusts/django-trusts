@@ -13,13 +13,11 @@ from django.db.models import Exists, F, Model, Q, Value
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import (
-    ModelIdentity,
-    resolve_field_path,
-)
-from trusts.plan.grammar import REACHABLE_NAME, Tree
+from trusts.plan.conditions import resolve_field_path
+from trusts.plan.grammar import Tree
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.trivalent import (
-    _permission_app_label, permission_q, has_contains, identity_lookup,
+    Query, _permission_app_label, identity_lookup, lower,
 )
 
 
@@ -295,21 +293,10 @@ def compile_to_q(node, model, user, perm, user_model=None):
     Scalar predicates are one three-valued expression. ``.contains()``
     stays a membership lookup and is combined only at ``&`` / ``|``.
     """
-    bindings = _filter_bindings(model, user, perm, user_model)
-    if not has_contains(node):
-        return permission_q(node, bindings)
-    if _node(node, 'and'):
-        return compile_to_q(
-            node.left, model, user, perm, user_model,
-        ) & compile_to_q(node.right, model, user, perm, user_model)
-    if _node(node, 'or'):
-        return compile_to_q(
-            node.left, model, user, perm, user_model,
-        ) | compile_to_q(node.right, model, user, perm, user_model)
-    if _node(node, 'contains'):
-        return _compile_contains(node, model, user, perm, user_model)
-    raise PermissionConditionError(
-        'Permission condition did not produce a comparison, '
-        '%s(), .contains(), or boolean field.' % REACHABLE_NAME
-    )
+    return lower(node, Query(
+        _filter_bindings(model, user, perm, user_model),
+        lambda item: _compile_contains(
+            item, model, user, perm, user_model,
+        ),
+    ))
 

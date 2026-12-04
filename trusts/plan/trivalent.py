@@ -17,6 +17,7 @@ This module does not choose which content row a ``via=`` carrier reads.
 """
 
 import copy
+from collections import namedtuple
 from datetime import datetime
 from decimal import Decimal
 
@@ -26,8 +27,8 @@ from django.db.models.expressions import Expression
 from django.db.models.lookups import Lookup
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import ModelIdentity
 from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, walk
+from trusts.plan.identity import ModelIdentity
 
 
 class _Marked(object):
@@ -368,15 +369,33 @@ def _permission_app_label(perm):
     return None
 
 
-def lower(node, scope):
-    """Lower ``node`` to three-valued SQL. The caller demands true."""
+Query = namedtuple('Query', (
+    'bindings', 'contains', 'scalar', 'join_and', 'join_or', 'reject',
+    'prepare',
+), defaults=(None, None, None, None, None))
+
+
+def lower(node, resolver):
+    # A Scope becomes three-valued SQL. A Query is the same & / | walk
+    # for a queryset root: scalar nodes stay one expression, and
+    # .contains() stays on that root.
+    if isinstance(resolver, Scope):
+        return _lower_scope(node, resolver)
+    return _lower_query(node, resolver)
+
+
+def _lower_scope(node, scope):
     kind = node.kind
     if kind == 'and':
-        return _and_expr(lower(node.left, scope), lower(node.right, scope))
+        return _and_expr(
+            _lower_scope(node.left, scope), _lower_scope(node.right, scope),
+        )
     if kind == 'or':
-        return _or_expr(lower(node.left, scope), lower(node.right, scope))
+        return _or_expr(
+            _lower_scope(node.left, scope), _lower_scope(node.right, scope),
+        )
     if kind == 'not':
-        return _not_expr(lower(node.item, scope))
+        return _not_expr(_lower_scope(node.item, scope))
     if kind == 'bare':
         operand = scope.operand(node.item)
         field = operand.output_field
@@ -409,6 +428,34 @@ def lower(node, scope):
         )
     raise PermissionConditionError(
         'Cannot lower condition node %r to SQL.' % (node,)
+    )
+
+
+def _lower_query(node, query):
+    # A node with no ``.contains()`` is one predicate when this root says
+    # so. Roots that pass no ``scalar`` treat every such node that way,
+    # including a non-tree. A root that passes ``scalar`` decides.
+    if not has_contains(node) and (
+        query.scalar is None or query.scalar(node)
+    ):
+        return permission_q(node, query.bindings)
+    kind = getattr(node, 'kind', None)
+    if kind == 'and' or kind == 'or':
+        left = _lower_query(node.left, query)
+        right = _lower_query(node.right, query)
+        custom = query.join_and if kind == 'and' else query.join_or
+        if custom is not None:
+            return custom(left, right)
+        return (left & right) if kind == 'and' else (left | right)
+    if kind == 'contains':
+        return query.contains(node)
+    if query.prepare is not None and kind in ('eq', 'ne'):
+        return query.prepare(node)
+    if query.reject is not None:
+        return query.reject(node)
+    raise PermissionConditionError(
+        'Permission condition did not produce a comparison, '
+        '%s(), .contains(), or boolean field.' % REACHABLE_NAME
     )
 
 

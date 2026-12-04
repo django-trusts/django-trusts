@@ -25,7 +25,7 @@ from trusts.plan.conditions import (
 from trusts.plan.grammar import (
     REACHABLE_KIND, ORDERED_KINDS, Tree, contains_call, unsupported,
 )
-from trusts.plan.trivalent import permission_q, has_contains, identity_lookup
+from trusts.plan.trivalent import Query, identity_lookup, lower
 from trusts.plan.writers import (
     contains_q,
     member_pk,
@@ -210,22 +210,17 @@ def _user_bindings(path, scope):
     return {'user': ('alias', scope, prefix)}
 
 
+def _reject_user_condition(node):
+    kind = getattr(node, 'kind', None)
+    raise unsupported(kind if kind is not None else node, 'a user condition')
+
+
 def _compile(path, expr, scope, user_model):
-    if not has_contains(expr):
-        return permission_q(expr, _user_bindings(path, scope))
-    if expr.kind == 'and':
-        return (
-            _compile(path, expr.left, scope, user_model)
-            & _compile(path, expr.right, scope, user_model)
-        )
-    if expr.kind == 'or':
-        return (
-            _compile(path, expr.left, scope, user_model)
-            | _compile(path, expr.right, scope, user_model)
-        )
-    if expr.kind == 'contains':
-        return _compile_user_contains(path, expr, user_model)
-    raise unsupported(expr.kind, 'a user condition')
+    return lower(expr, Query(
+        _user_bindings(path, scope),
+        lambda node: _compile_user_contains(path, node, user_model),
+        reject=_reject_user_condition,
+    ))
 
 
 def _compile_user_contains(path, node, user_model):

@@ -23,7 +23,7 @@ from tests.core.test_issue147.test_sql_export import (
     _handle,
     golden_lock_bytes,
 )
-from trusts.plan.conditions import ModelIdentity
+from trusts.plan.identity import ModelIdentity
 from trusts.errors import TrustsConfigurationError
 from trusts.inspect.snapshot import (
     _json_const,

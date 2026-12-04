@@ -5,7 +5,7 @@ from django.db.models import F, Model, Q, Subquery
 
 from trusts.errors import PermissionConditionError
 from trusts.plan.grammar import Tree, unsupported, walk
-from trusts.plan.trivalent import permission_q
+from trusts.plan.trivalent import Query, lower
 from trusts.plan.hops import lookup_text, require_instance
 from trusts.plan.writers import (
     column_q,
@@ -98,27 +98,27 @@ class _PredicateCompiler(object):
                 item.check_partner() is not None
             ):
                 return False
-        return True
+        return isinstance(node, Tree)
 
     def compile(self, node):
         if node is None:
             return None
-        if not isinstance(node, Tree):
-            raise unsupported('This condition', 'a relation condition')
-        if self._scalar(node):
-            return permission_q(node, {
-                'row': ('alias', self.record.root, ()),
-            })
-        if node.kind == 'and':
-            return self.compile(node.left) & self.compile(node.right)
-        if node.kind == 'or':
-            return self.compile(node.left) | self.compile(node.right)
-        if node.kind == 'eq':
-            return self._eq(node)
+        return lower(node, Query(
+            {'row': ('alias', self.record.root, ())},
+            self._contains,
+            scalar=self._scalar,
+            prepare=self._prepare,
+            reject=self._reject,
+        ))
+
+    def _prepare(self, node):
         if node.kind == 'ne':
             return self._ne(node)
-        if node.kind == 'contains':
-            return self._contains(node)
+        return self._eq(node)
+
+    def _reject(self, node):
+        if not isinstance(node, Tree):
+            raise unsupported('This condition', 'a relation condition')
         raise unsupported(node.kind, 'a relation condition')
 
     def _eq(self, node):
