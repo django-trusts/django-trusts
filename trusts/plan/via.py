@@ -744,12 +744,9 @@ def _via_other_operand(node, user_model, content_model, content, carriers, name,
 def _user_operand(node, user_model, content_model, content, carriers, name, qn):
     if getattr(node, 'kind', None) != 'field' or node.root != 'user':
         raise _cannot(name)
-    alias = None
-    if len(node.path) > 1:
-        alias = lambda index: 'hopu%d' % (index + 1)
     try:
         operand = field_operand(
-            user_model, node.path, ('alias', '{alias}'), qn, alias_at=alias,
+            user_model, node.path, ('alias', '{alias}'), qn,
         )
     except PermissionConditionError as exc:
         raise _cannot(name) from exc
