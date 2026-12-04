@@ -18,7 +18,8 @@ from django.db.models.expressions import Expression
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
-from trusts.plan.conditions import ModelIdentity, condition_model_key
+from trusts.plan.conditions import condition_model_key
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.grammar import REACHABLE_KIND, Tree
 from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.rewrites import CallInput

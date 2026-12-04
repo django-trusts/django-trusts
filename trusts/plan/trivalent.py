@@ -26,7 +26,13 @@ from django.db.models.expressions import Expression
 from django.db.models.lookups import Lookup
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import ModelIdentity
+from trusts.inspect.snapshot import (
+    _Symbol,
+    _export_scope,
+    _json_const,
+    _with_hint,
+)
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, walk
 
 
@@ -1125,7 +1131,6 @@ def _binding_key(bindings):
 
 
 def _export_param(param):
-    from trusts.inspect.snapshot import _Symbol, _json_const, _with_hint
     if not isinstance(param, _Marked):
         return _Symbol(_with_hint(
             {'const': _json_const(param)}, 'literal',
@@ -1138,7 +1143,6 @@ def _export_param(param):
 
 
 def _exporting():
-    from trusts.inspect.snapshot import _export_scope
     return _export_scope.get() is not None
 
 
