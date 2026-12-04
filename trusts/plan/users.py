@@ -29,6 +29,12 @@ from trusts.plan.grammar import Tree
 from trusts.plan.trivalent import QueryRoot, identity_lookup, lower
 
 
+
+
+def assert_persisted_principal(model):
+    """Require the reverse-user boolean columns this check compiles."""
+    for name in ('is_anonymous', 'is_authenticated', 'is_active'):
+        _principal_presence(model, name)
 def _reverse_checked(plan, exists, user_model, permission, content, values,
                      permission_model):
     """Closed user fragment, override, and eligibility for a reverse row."""
@@ -296,12 +302,6 @@ def _concrete_field(model, name):
     if not getattr(field, 'concrete', False) or getattr(field, 'many_to_many', False):
         return None
     return field
-
-
-def assert_persisted_principal(model):
-    """Require the reverse-user boolean columns this check compiles."""
-    for name in ('is_anonymous', 'is_authenticated', 'is_active'):
-        _principal_presence(model, name)
 
 
 def _principal_presence(model, name):

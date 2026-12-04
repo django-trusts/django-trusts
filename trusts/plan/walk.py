@@ -33,14 +33,6 @@ from trusts.plan.trivalent import (
 from trusts.plan.writers import member_pk
 
 
-_DJANGO_SQLITE3 = 'django.db.backends.sqlite3'
-
-
-_ALONG_ENGINES = frozenset((
-    _DJANGO_SQLITE3,
-    'django.db.backends.postgresql',
-    'django.db.backends.mysql',
-))
 
 
 def along_connection_supported(connection):
@@ -54,6 +46,24 @@ def along_connection_supported(connection):
     if engine not in _ALONG_ENGINES:
         return False
     return getattr(connection, 'mysql_is_mariadb', False) is not True
+
+
+def prove_walk_condition(node, model):
+    """Reject a condition that cannot be rendered. No query is issued."""
+    compile_walk_condition(node, model, _ProofConnection())
+
+
+def compile_walk_condition(node, model, connection):
+    """SQL for ``node`` on one walked row. ``{alias}`` names that row."""
+    return lower(node, _Along(model, connection))
+_DJANGO_SQLITE3 = 'django.db.backends.sqlite3'
+
+
+_ALONG_ENGINES = frozenset((
+    _DJANGO_SQLITE3,
+    'django.db.backends.postgresql',
+    'django.db.backends.mysql',
+))
 
 
 def _require_along_renderer(connection):
@@ -214,16 +224,6 @@ def _prepare_walk(walk, connection):
         _CompiledWalk(walk, embed_and(expr)),
         _condition_params(expr.params, connection),
     )
-
-
-def prove_walk_condition(node, model):
-    """Reject a condition that cannot be rendered. No query is issued."""
-    compile_walk_condition(node, model, _ProofConnection())
-
-
-def compile_walk_condition(node, model, connection):
-    """SQL for ``node`` on one walked row. ``{alias}`` names that row."""
-    return lower(node, _Along(model, connection))
 
 
 class _Along(SqlRoot):

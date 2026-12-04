@@ -34,13 +34,6 @@ from trusts.plan.writers import (
 )
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 
-# ``skip_<name>`` must not reuse a check parameter. ``skip_is_active``
-# is absent: it is the keyword for the ``is_active`` condition.
-_RESERVED = frozenset({
-    'user', 'user_obj', 'permission', 'perm', 'permext', 'content', 'obj',
-    'extra_q', 'conditions', 'queryset', 'handles', 'kind', 'candidates',
-    'plan', 'permission_model', 'skipped', 'skip_flags',
-})
 
 UserCondition = namedtuple('UserCondition', 'name expr on')
 
@@ -148,6 +141,84 @@ def walk_user_lambda(expr):
     return capture_expression(expr, ('user',))
 
 
+def validate_user_rule(model, expr, name):
+    """Check user rule ``name`` against ``model``.
+
+    A bare field must be a concrete boolean, including one reached
+    through a relation. Comparisons and ``.contains()`` use the shared
+    expression checker. ``model`` is the principal model.
+    """
+    lower(expr, _UserRule(model, name))
+
+
+def concrete_rule(expr, name, user_model):
+    """Walk ``expr`` and check it against ``user_model``."""
+    walked = walk_user_lambda(expr)
+    validate_user_rule(user_model, walked, name)
+    return walked
+
+
+class SkipFlag(RawSQL):
+    """One ``skip_<name>`` placeholder. Callers change ``value`` only."""
+
+    def __init__(self, name, value):
+        self.name = name
+        self.hint = 'skip_%s' % name
+        self.value = bool(value)
+        super().__init__('%s', (self.value,), output_field=BooleanField())
+
+    def __repr__(self):
+        return 'SkipFlag(%s=%s)' % (self.name, self.value)
+
+    conditional = True
+
+
+def bind_skip_flags(fragment, values):
+    """Copy a registration-time fragment and set its skip parameters."""
+    if fragment is None:
+        return None
+    cloned = copy.deepcopy(fragment)
+    _write_flags(cloned, values or {})
+    return cloned
+
+
+def compile_user_rules(model, path, conditions, *, role, values, scope=None):
+    """``(skip_<name> OR condition)`` for rules that apply to ``role``.
+
+    ``conditions is None`` is the built-in ``is_active`` rule. The registry
+    passes that rule only when ``model`` has the field, and one fragment
+    for every check. ``scope`` is the model ``not`` is evaluated against.
+    A sponsor rule is filtered on the delegation row, so ``scope`` is that
+    row's model. An empty prefix uses ``model``, the principal.
+    """
+    values = values or {}
+    if scope is None:
+        scope = model
+    combined = None
+    for rule in _stored(conditions):
+        if not rule_applies(rule.on, role):
+            continue
+        flag = SkipFlag(rule.name, values.get(rule.name, False))
+        part = Q(flag) | _compile(path, rule.expr, scope, model)
+        combined = part if combined is None else combined & part
+    return Q() if combined is None else combined
+
+
+def compile_override_q(model, path, slot, values):
+    """``(NOT skip_<override> AND override)``, or ``None`` when unset."""
+    if slot is None:
+        return None
+    flag = SkipFlag(slot.name, (values or {}).get(slot.name, False))
+    return ~Q(flag) & _compile(path, slot.expr, model, model)
+# ``skip_<name>`` must not reuse a check parameter. ``skip_is_active``
+# is absent: it is the keyword for the ``is_active`` condition.
+_RESERVED = frozenset({
+    'user', 'user_obj', 'permission', 'perm', 'permext', 'content', 'obj',
+    'extra_q', 'conditions', 'queryset', 'handles', 'kind', 'candidates',
+    'plan', 'permission_model', 'skipped', 'skip_flags',
+})
+
+
 def _require_user_boolean(model, node, name):
     """The terminal of a bare user field must be a concrete boolean."""
     if node.kind != 'field' or node.root != 'user' or not node.path:
@@ -188,23 +259,6 @@ class _UserRule(_Check):
     def leaf(self, node):
         kind = getattr(node, 'kind', None)
         raise unsupported(kind if kind is not None else node, 'a user condition')
-
-
-def validate_user_rule(model, expr, name):
-    """Check user rule ``name`` against ``model``.
-
-    A bare field must be a concrete boolean, including one reached
-    through a relation. Comparisons and ``.contains()`` use the shared
-    expression checker. ``model`` is the principal model.
-    """
-    lower(expr, _UserRule(model, name))
-
-
-def concrete_rule(expr, name, user_model):
-    """Walk ``expr`` and check it against ``user_model``."""
-    walked = walk_user_lambda(expr)
-    validate_user_rule(user_model, walked, name)
-    return walked
 
 
 def _prefixed(path, field_path):
@@ -260,30 +314,6 @@ def _compile_user_contains(path, node, user_model):
     return contains_q(lookup, F(member_lookup))
 
 
-class SkipFlag(RawSQL):
-    """One ``skip_<name>`` placeholder. Callers change ``value`` only."""
-
-    conditional = True
-
-    def __init__(self, name, value):
-        self.name = name
-        self.hint = 'skip_%s' % name
-        self.value = bool(value)
-        super().__init__('%s', (self.value,), output_field=BooleanField())
-
-    def __repr__(self):
-        return 'SkipFlag(%s=%s)' % (self.name, self.value)
-
-
-def bind_skip_flags(fragment, values):
-    """Copy a registration-time fragment and set its skip parameters."""
-    if fragment is None:
-        return None
-    cloned = copy.deepcopy(fragment)
-    _write_flags(cloned, values or {})
-    return cloned
-
-
 def _write_flags(node, values):
     if isinstance(node, SkipFlag):
         node.value = bool(values.get(node.name, False))
@@ -297,33 +327,3 @@ def _stored(conditions):
     if conditions is None:
         return BUILTIN_USER_CONDITIONS
     return tuple(conditions)
-
-
-def compile_user_rules(model, path, conditions, *, role, values, scope=None):
-    """``(skip_<name> OR condition)`` for rules that apply to ``role``.
-
-    ``conditions is None`` is the built-in ``is_active`` rule. The registry
-    passes that rule only when ``model`` has the field, and one fragment
-    for every check. ``scope`` is the model ``not`` is evaluated against.
-    A sponsor rule is filtered on the delegation row, so ``scope`` is that
-    row's model. An empty prefix uses ``model``, the principal.
-    """
-    values = values or {}
-    if scope is None:
-        scope = model
-    combined = None
-    for rule in _stored(conditions):
-        if not rule_applies(rule.on, role):
-            continue
-        flag = SkipFlag(rule.name, values.get(rule.name, False))
-        part = Q(flag) | _compile(path, rule.expr, scope, model)
-        combined = part if combined is None else combined & part
-    return Q() if combined is None else combined
-
-
-def compile_override_q(model, path, slot, values):
-    """``(NOT skip_<override> AND override)``, or ``None`` when unset."""
-    if slot is None:
-        return None
-    flag = SkipFlag(slot.name, (values or {}).get(slot.name, False))
-    return ~Q(flag) & _compile(path, slot.expr, model, model)

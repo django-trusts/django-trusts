@@ -14,19 +14,6 @@ from trusts.plan.writers import (
     pk_membership_lookup,
 )
 
-__all__ = [
-    'bind_terminal',
-    'compile_predicate',
-    'permission_terminal_is_auth_permission',
-    'content_type_identity',
-    'bind_record_qs',
-]
-
-_BINDING_FIELDS = {
-    'user': 'user_field',
-    'content': 'content_field',
-    'permission': 'permission_field',
-}
 
 
 def bind_terminal(value, role):
@@ -76,6 +63,19 @@ def bind_record_qs(record, correlation=None, *, content_identity=None, **binding
             **bindings,
         ),
     )
+__all__ = [
+    'bind_terminal',
+    'compile_predicate',
+    'permission_terminal_is_auth_permission',
+    'content_type_identity',
+    'bind_record_qs',
+]
+
+_BINDING_FIELDS = {
+    'user': 'user_field',
+    'content': 'content_field',
+    'permission': 'permission_field',
+}
 
 
 def _is_lookup_expression(value):

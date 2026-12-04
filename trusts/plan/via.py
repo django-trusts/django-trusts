@@ -67,9 +67,6 @@ from trusts.plan.walk import (
 )
 
 
-_via_check = ContextVar('trusts_via_check', default=None)
-_reuse = ContextVar('trusts_via_reuse', default=None)
-_hop_record = ContextVar('trusts_via_hop_record', default=None)
 _UNSET = object()
 
 
@@ -95,86 +92,6 @@ def via_scope(catalog=None, skipped=None, filters=_UNSET, content=_UNSET):
         yield
     finally:
         _via_check.reset(token)
-
-
-class _HopWalk(object):
-    """Along walk plus the user-condition text for one check."""
-
-    def __init__(self, walk, hop_sql, hop_format=None):
-        self._walk = walk
-        self.hop_sql = hop_sql
-        self.hop_format = hop_format or {}
-
-    def __getattr__(self, name):
-        return getattr(self._walk, name)
-
-
-class _SavedIdentity(Expression):
-    """Related primary key of one saved row, as a typed scalar subquery.
-
-    A non-PK ``to_field`` is joined, so the selected column is that
-    target's primary key. A dangling key is SQL NULL of that column's
-    type. An untyped ``NULL`` parameter would make PostgreSQL treat the
-    recursive carrier as text and reject ``integer = text``.
-    """
-
-    def __init__(self, model, pk, path):
-        _hops, leaf = split_value_path(model, path)
-        if not _forward_fk(leaf):
-            raise PermissionConditionError(
-                'Cannot read an identity from %s.%s.'
-                % (model._meta.label, '.'.join(path))
-            )
-        related = leaf.remote_field.model._meta.concrete_model._meta.pk
-        super().__init__(output_field=related)
-        self.model = model
-        self.pk = pk
-        self.path = tuple(path)
-
-    def as_sql(self, compiler, connection):
-        qn = connection.ops.quote_name
-        operand = pk_operand(field_operand(
-            self.model, self.path, ('pk', self.pk, self.model), qn,
-        ))
-        return operand.value_sql, tuple(operand.value_params)
-
-    def resolve_expression(
-        self, query=None, allow_joins=True, reuse=None,
-        summarize=False, for_save=False,
-    ):
-        return copy.copy(self)
-
-    def get_source_expressions(self):
-        return []
-
-    def set_source_expressions(self, exprs):
-        if exprs:
-            raise TypeError('_SavedIdentity has no source expressions.')
-
-
-class _HopValue(Expression):
-    """One constant carried into the seed. The recursive member copies it."""
-
-    def __init__(self, value, hint):
-        super().__init__()
-        self.value = value
-        self.hint = hint
-
-    def as_sql(self, compiler, connection):
-        return '%s', (self.value,)
-
-    def resolve_expression(
-        self, query=None, allow_joins=True, reuse=None,
-        summarize=False, for_save=False,
-    ):
-        return copy.copy(self)
-
-    def get_source_expressions(self):
-        return []
-
-    def set_source_expressions(self, exprs):
-        if exprs:
-            raise TypeError('_HopValue has no source expressions.')
 
 
 def via_side(record):
@@ -231,14 +148,6 @@ def selects_reached_users(record):
 def via_grant_q(record, user):
     """This row's walk reaches ``user``. ``user`` is the actor."""
     return Q(ViaReach(record, user, mode='from_row'))
-
-
-def _outer_steps(name, levels):
-    """``name`` on a query ``levels`` steps outside the current one."""
-    ref = name
-    for _index in range(levels):
-        ref = OuterRef(ref)
-    return ref
 
 
 def walk_seed_expression(record, outer=1):
@@ -329,54 +238,6 @@ def bind_grant_qs(record, *, user, permission=None, correlation=None,
     return qs
 
 
-def _reached_sponsor_q(delegation, ordinary):
-    """Sponsor rules on the ordinary user column.
-
-    Used when the walked row is not itself a user and the ordinary grant
-    stores that user. The walk of groups or links is unchanged.
-    """
-    if not selects_reached_users(delegation) or replaces_user(ordinary):
-        return None
-    check = _via_check.get() or {}
-    if 'conditions' in check:
-        conditions = check['conditions']
-    else:
-        conditions = None
-    skipped = check.get('skipped') or {}
-    model = ordinary.user_model._meta.concrete_model
-    rules = compile_user_rules(
-        model, ordinary.user_field, conditions, role='sponsor',
-        values=skipped, scope=ordinary.root,
-    )
-    identity = principal_identity_lookups(
-        model, ordinary.user_field, strict=False,
-    )
-    if identity:
-        rules = rules & Q(**identity)
-    return rules
-
-
-def _capture(record):
-    check = _via_check.get() or {}
-    model = principal_model(record)
-    if 'conditions' in check:
-        stored = check['conditions']
-    else:
-        stored = None
-    rules = stored if stored is not None else builtin_user_conditions(model)
-    skipped = check.get('skipped') or {}
-    role = condition_role(record)
-    selected = []
-    for rule in rules:
-        if rule_applies(rule.on, role):
-            selected.append((rule.name, rule.expr, bool(skipped.get(rule.name, False))))
-    filters = ()
-    if cuts_users(record.via, model):
-        filters = tuple(check.get('filters') or ())
-    content = check.get('content', None)
-    return selected, filters, content
-
-
 def assert_hop_rules(record, conditions):
     """Reject a user walk whose rules cannot be a row comparison."""
     model = principal_model(record)
@@ -403,58 +264,6 @@ def assert_via_filters(record, named_filters):
             trees.append(tree)
     if trees:
         _render_hop(record, (), trees, None, lambda name: name)
-
-
-def _cannot(name):
-    if name:
-        return TrustsConfigurationError(
-            'via user condition %r cannot be written in the recursive member.'
-            % (name,)
-        )
-    return TrustsConfigurationError(
-        'via named filter cannot be written in the recursive member.'
-    )
-
-
-def _render_hop(record, rules, filters, content, qn):
-    """Return ``(template, carriers)``. An empty template is no hop."""
-    token = _hop_record.set(record)
-    try:
-        if not cuts_users(getattr(record, 'via', None), principal_model(record)):
-            return '', []
-        user_model = principal_model(record)._meta.concrete_model
-        content_model = record.content_model
-        carriers = []
-        parts = []
-        for name, expr, skipped in rules:
-            if skipped:
-                continue
-            rendered = lower(expr, Hop(
-                user_model, content_model, content, carriers, name, qn, True,
-            ))
-            if rendered:
-                parts.append(embed_and(_as_expr(rendered)))
-        for expr in filters:
-            rendered = lower(expr, Hop(
-                user_model, content_model, content, carriers, None, qn, False,
-            ))
-            if rendered:
-                parts.append(embed_and(_as_expr(rendered)))
-        return ' AND '.join(parts), carriers
-    finally:
-        _hop_record.reset(token)
-
-
-def _mentions(node, root):
-    if not isinstance(node, Tree):
-        return False
-    if node.kind == 'field':
-        return node.root == root
-    if node.kind in ('and', 'or', 'eq', 'ne', 'contains'):
-        return _mentions(node.left, root) or _mentions(node.right, root)
-    if node.kind in ('not', 'bare', REACHABLE_KIND):
-        return _mentions(node.item, root)
-    return False
 
 
 class Hop(SqlRoot):
@@ -534,6 +343,312 @@ class Hop(SqlRoot):
                 self.carriers, self.name, self.qn, self.force,
             )
         raise _cannot(self.name)
+
+
+def protected_row(queryset):
+    """Mark ``queryset`` as the one protected row a via hop may read.
+
+    A grant, a delegation, or an earlier prefix may use the same model
+    and hold different values. Model equality does not select the row.
+    """
+    queryset.query._trusts_protected_row = True
+    return queryset
+
+
+class _ViaSources(Expression):
+    """User, captured rules, and carrier expressions for one walk."""
+
+    def __init__(self, record, user, *, mode, output_field=None):
+        if output_field is None:
+            super().__init__()
+        else:
+            super().__init__(output_field=output_field)
+        self.record = record
+        self.mode = mode
+        self.via_bound = record.via.bound
+        self.user = _user_source(user, record)
+        self.rules, self.filters, self.content = _capture(record)
+        _ignored, self.carriers = _render_hop(
+            record, self.rules, self.filters, self.content, lambda name: name,
+        )
+
+    def get_source_expressions(self):
+        exprs = []
+        if self.user is not None:
+            exprs.append(self.user)
+        exprs.extend(self.carriers)
+        return exprs
+
+    def set_source_expressions(self, exprs):
+        exprs = list(exprs)
+        if self.user is not None and exprs:
+            self.user = exprs.pop(0)
+        self.carriers = exprs
+
+
+class ViaReach(_ViaSources):
+    """Bounded user reach for one grant or delegation row.
+
+    ``from_row`` seeds the walk from this row and matches ``user``.
+    ``from_value`` seeds the walk from ``user`` and matches the user
+    column of ``match_record``. The recursive member does not read the
+    outer query.
+    """
+
+    def __init__(self, record, user, *, mode, match_record=None):
+        super().__init__(record, user, mode=mode, output_field=BooleanField())
+        self.match_record = record if match_record is None else match_record
+
+    def as_sql(self, compiler, connection):
+        _require_along_renderer(connection)
+        w_sql, w_params = _reach_sql(
+            self, compiler, connection,
+        )
+        match_sql, match_params = self._match_sql(
+            compiler, connection, w_sql,
+        )
+        return match_sql, tuple(match_params) + tuple(w_params)
+
+    def _match_sql(self, compiler, connection, w_sql):
+        qn = connection.ops.quote_name
+        if self.mode == 'from_value':
+            user_sql, user_params = _stored_user_sql(
+                compiler, connection, qn, self.match_record,
+            )
+        else:
+            user_sql, user_params = compiler.compile(self.user)
+        sql = _user_in_reach(
+            self.record.via, user_sql, w_sql, qn, principal_model(self.record),
+        )
+        return sql, user_params
+
+    filterable = True
+    subquery = True
+
+
+class ViaMeet(Expression):
+    """A user reached by the sponsor walk and by the ordinary walk."""
+
+    def __init__(self, delegation, ordinary, outer=1):
+        super().__init__(output_field=BooleanField())
+        self.sponsor_users = _ReachedUsers(
+            delegation, walk_seed_expression(delegation, outer),
+            mode='from_value',
+        )
+        self.ordinary_users = _ReachedUsers(
+            ordinary, None, mode='from_row',
+        )
+
+    def get_source_expressions(self):
+        return [self.sponsor_users, self.ordinary_users]
+
+    def set_source_expressions(self, exprs):
+        self.sponsor_users, self.ordinary_users = exprs
+
+    def as_sql(self, compiler, connection):
+        qn = connection.ops.quote_name
+        left_sql, left_params = compiler.compile(self.sponsor_users)
+        right_sql, right_params = compiler.compile(self.ordinary_users)
+        alias = qn('su')
+        sql = (
+            'EXISTS (SELECT 1 FROM (%s) AS %s WHERE %s.%s IN (%s))'
+            % (left_sql, alias, alias, qn('user_id'), right_sql)
+        )
+        return sql, tuple(left_params) + tuple(right_params)
+
+    filterable = True
+    subquery = True
+_via_check = ContextVar('trusts_via_check', default=None)
+_reuse = ContextVar('trusts_via_reuse', default=None)
+_hop_record = ContextVar('trusts_via_hop_record', default=None)
+
+
+class _HopWalk(object):
+    """Along walk plus the user-condition text for one check."""
+
+    def __init__(self, walk, hop_sql, hop_format=None):
+        self._walk = walk
+        self.hop_sql = hop_sql
+        self.hop_format = hop_format or {}
+
+    def __getattr__(self, name):
+        return getattr(self._walk, name)
+
+
+class _SavedIdentity(Expression):
+    """Related primary key of one saved row, as a typed scalar subquery.
+
+    A non-PK ``to_field`` is joined, so the selected column is that
+    target's primary key. A dangling key is SQL NULL of that column's
+    type. An untyped ``NULL`` parameter would make PostgreSQL treat the
+    recursive carrier as text and reject ``integer = text``.
+    """
+
+    def __init__(self, model, pk, path):
+        _hops, leaf = split_value_path(model, path)
+        if not _forward_fk(leaf):
+            raise PermissionConditionError(
+                'Cannot read an identity from %s.%s.'
+                % (model._meta.label, '.'.join(path))
+            )
+        related = leaf.remote_field.model._meta.concrete_model._meta.pk
+        super().__init__(output_field=related)
+        self.model = model
+        self.pk = pk
+        self.path = tuple(path)
+
+    def as_sql(self, compiler, connection):
+        qn = connection.ops.quote_name
+        operand = pk_operand(field_operand(
+            self.model, self.path, ('pk', self.pk, self.model), qn,
+        ))
+        return operand.value_sql, tuple(operand.value_params)
+
+    def resolve_expression(
+        self, query=None, allow_joins=True, reuse=None,
+        summarize=False, for_save=False,
+    ):
+        return copy.copy(self)
+
+    def get_source_expressions(self):
+        return []
+
+    def set_source_expressions(self, exprs):
+        if exprs:
+            raise TypeError('_SavedIdentity has no source expressions.')
+
+
+class _HopValue(Expression):
+    """One constant carried into the seed. The recursive member copies it."""
+
+    def __init__(self, value, hint):
+        super().__init__()
+        self.value = value
+        self.hint = hint
+
+    def as_sql(self, compiler, connection):
+        return '%s', (self.value,)
+
+    def resolve_expression(
+        self, query=None, allow_joins=True, reuse=None,
+        summarize=False, for_save=False,
+    ):
+        return copy.copy(self)
+
+    def get_source_expressions(self):
+        return []
+
+    def set_source_expressions(self, exprs):
+        if exprs:
+            raise TypeError('_HopValue has no source expressions.')
+
+
+def _outer_steps(name, levels):
+    """``name`` on a query ``levels`` steps outside the current one."""
+    ref = name
+    for _index in range(levels):
+        ref = OuterRef(ref)
+    return ref
+
+
+def _reached_sponsor_q(delegation, ordinary):
+    """Sponsor rules on the ordinary user column.
+
+    Used when the walked row is not itself a user and the ordinary grant
+    stores that user. The walk of groups or links is unchanged.
+    """
+    if not selects_reached_users(delegation) or replaces_user(ordinary):
+        return None
+    check = _via_check.get() or {}
+    if 'conditions' in check:
+        conditions = check['conditions']
+    else:
+        conditions = None
+    skipped = check.get('skipped') or {}
+    model = ordinary.user_model._meta.concrete_model
+    rules = compile_user_rules(
+        model, ordinary.user_field, conditions, role='sponsor',
+        values=skipped, scope=ordinary.root,
+    )
+    identity = principal_identity_lookups(
+        model, ordinary.user_field, strict=False,
+    )
+    if identity:
+        rules = rules & Q(**identity)
+    return rules
+
+
+def _capture(record):
+    check = _via_check.get() or {}
+    model = principal_model(record)
+    if 'conditions' in check:
+        stored = check['conditions']
+    else:
+        stored = None
+    rules = stored if stored is not None else builtin_user_conditions(model)
+    skipped = check.get('skipped') or {}
+    role = condition_role(record)
+    selected = []
+    for rule in rules:
+        if rule_applies(rule.on, role):
+            selected.append((rule.name, rule.expr, bool(skipped.get(rule.name, False))))
+    filters = ()
+    if cuts_users(record.via, model):
+        filters = tuple(check.get('filters') or ())
+    content = check.get('content', None)
+    return selected, filters, content
+
+
+def _cannot(name):
+    if name:
+        return TrustsConfigurationError(
+            'via user condition %r cannot be written in the recursive member.'
+            % (name,)
+        )
+    return TrustsConfigurationError(
+        'via named filter cannot be written in the recursive member.'
+    )
+
+
+def _render_hop(record, rules, filters, content, qn):
+    """Return ``(template, carriers)``. An empty template is no hop."""
+    token = _hop_record.set(record)
+    try:
+        if not cuts_users(getattr(record, 'via', None), principal_model(record)):
+            return '', []
+        user_model = principal_model(record)._meta.concrete_model
+        content_model = record.content_model
+        carriers = []
+        parts = []
+        for name, expr, skipped in rules:
+            if skipped:
+                continue
+            rendered = lower(expr, Hop(
+                user_model, content_model, content, carriers, name, qn, True,
+            ))
+            if rendered:
+                parts.append(embed_and(_as_expr(rendered)))
+        for expr in filters:
+            rendered = lower(expr, Hop(
+                user_model, content_model, content, carriers, None, qn, False,
+            ))
+            if rendered:
+                parts.append(embed_and(_as_expr(rendered)))
+        return ' AND '.join(parts), carriers
+    finally:
+        _hop_record.reset(token)
+
+
+def _mentions(node, root):
+    if not isinstance(node, Tree):
+        return False
+    if node.kind == 'field':
+        return node.root == root
+    if node.kind in ('and', 'or', 'eq', 'ne', 'contains'):
+        return _mentions(node.left, root) or _mentions(node.right, root)
+    if node.kind in ('not', 'bare', REACHABLE_KIND):
+        return _mentions(node.item, root)
+    return False
 
 
 def _field_sql(node, user_model, content_model, content, carriers, name, qn,
@@ -760,16 +875,6 @@ def _add_carrier(carriers, expr):
     else:
         carriers.append(expr)
     return len(carriers) - 1
-
-
-def protected_row(queryset):
-    """Mark ``queryset`` as the one protected row a via hop may read.
-
-    A grant, a delegation, or an earlier prefix may use the same model
-    and hold different values. Model equality does not select the row.
-    """
-    queryset.query._trusts_protected_row = True
-    return queryset
 
 
 class _CandidateContent(Expression):
@@ -1135,77 +1240,6 @@ def _user_source(user, record=None):
     return user
 
 
-class _ViaSources(Expression):
-    """User, captured rules, and carrier expressions for one walk."""
-
-    def __init__(self, record, user, *, mode, output_field=None):
-        if output_field is None:
-            super().__init__()
-        else:
-            super().__init__(output_field=output_field)
-        self.record = record
-        self.mode = mode
-        self.via_bound = record.via.bound
-        self.user = _user_source(user, record)
-        self.rules, self.filters, self.content = _capture(record)
-        _ignored, self.carriers = _render_hop(
-            record, self.rules, self.filters, self.content, lambda name: name,
-        )
-
-    def get_source_expressions(self):
-        exprs = []
-        if self.user is not None:
-            exprs.append(self.user)
-        exprs.extend(self.carriers)
-        return exprs
-
-    def set_source_expressions(self, exprs):
-        exprs = list(exprs)
-        if self.user is not None and exprs:
-            self.user = exprs.pop(0)
-        self.carriers = exprs
-
-
-class ViaReach(_ViaSources):
-    """Bounded user reach for one grant or delegation row.
-
-    ``from_row`` seeds the walk from this row and matches ``user``.
-    ``from_value`` seeds the walk from ``user`` and matches the user
-    column of ``match_record``. The recursive member does not read the
-    outer query.
-    """
-
-    filterable = True
-    subquery = True
-
-    def __init__(self, record, user, *, mode, match_record=None):
-        super().__init__(record, user, mode=mode, output_field=BooleanField())
-        self.match_record = record if match_record is None else match_record
-
-    def as_sql(self, compiler, connection):
-        _require_along_renderer(connection)
-        w_sql, w_params = _reach_sql(
-            self, compiler, connection,
-        )
-        match_sql, match_params = self._match_sql(
-            compiler, connection, w_sql,
-        )
-        return match_sql, tuple(match_params) + tuple(w_params)
-
-    def _match_sql(self, compiler, connection, w_sql):
-        qn = connection.ops.quote_name
-        if self.mode == 'from_value':
-            user_sql, user_params = _stored_user_sql(
-                compiler, connection, qn, self.match_record,
-            )
-        else:
-            user_sql, user_params = compiler.compile(self.user)
-        sql = _user_in_reach(
-            self.record.via, user_sql, w_sql, qn, principal_model(self.record),
-        )
-        return sql, user_params
-
-
 class _ReachedUsers(_ViaSources):
     """User ids reached by one walk. The depth cap is ``via_bound``."""
 
@@ -1217,40 +1251,6 @@ class _ReachedUsers(_ViaSources):
             self.record.via, w_sql, qn, principal_model(self.record),
         )
         return sql, tuple(w_params)
-
-
-class ViaMeet(Expression):
-    """A user reached by the sponsor walk and by the ordinary walk."""
-
-    filterable = True
-    subquery = True
-
-    def __init__(self, delegation, ordinary, outer=1):
-        super().__init__(output_field=BooleanField())
-        self.sponsor_users = _ReachedUsers(
-            delegation, walk_seed_expression(delegation, outer),
-            mode='from_value',
-        )
-        self.ordinary_users = _ReachedUsers(
-            ordinary, None, mode='from_row',
-        )
-
-    def get_source_expressions(self):
-        return [self.sponsor_users, self.ordinary_users]
-
-    def set_source_expressions(self, exprs):
-        self.sponsor_users, self.ordinary_users = exprs
-
-    def as_sql(self, compiler, connection):
-        qn = connection.ops.quote_name
-        left_sql, left_params = compiler.compile(self.sponsor_users)
-        right_sql, right_params = compiler.compile(self.ordinary_users)
-        alias = qn('su')
-        sql = (
-            'EXISTS (SELECT 1 FROM (%s) AS %s WHERE %s.%s IN (%s))'
-            % (left_sql, alias, alias, qn('user_id'), right_sql)
-        )
-        return sql, tuple(left_params) + tuple(right_params)
 
 
 def _reach_sql(node, compiler, connection):

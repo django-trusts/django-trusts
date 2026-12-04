@@ -91,51 +91,9 @@ from trusts.plan.standards import (
 from trusts.plan.via import assert_hop_rules, assert_via_filters
 
 
-_REGISTER_NAME = re.compile(r'[A-Za-z_]+')
-
-
-def _require_register_labels(name, description):
-    """Reject a ``name`` or ``description`` of the wrong type.
-
-    ``None`` means the caller omitted the argument. ``name`` is letters
-    and underscores. ``description`` is a string.
-    """
-    if name is not None and (
-        not isinstance(name, str) or _REGISTER_NAME.fullmatch(name) is None
-    ):
-        raise TrustsConfigurationError(
-            'register name must be letters and underscores, not %r.' % (name,)
-        )
-    if description is not None and not isinstance(description, str):
-        raise TrustsConfigurationError(
-            'register description must be a string, not %r.' % (description,)
-        )
-
-
-_ALONG_BOUND_MIN = 1
-
-
-_ALONG_BOUND_MAX = 64
 
 
 _NO_DEFAULT = object()
-
-
-_IDENTITY_FAMILIES = {
-    'AutoField': 'integer',
-    'BigAutoField': 'integer',
-    'SmallAutoField': 'integer',
-    'IntegerField': 'integer',
-    'BigIntegerField': 'integer',
-    'SmallIntegerField': 'integer',
-    'PositiveIntegerField': 'integer',
-    'PositiveSmallIntegerField': 'integer',
-    'PositiveBigIntegerField': 'integer',
-    'CharField': 'text',
-    'TextField': 'text',
-    'SlugField': 'text',
-    'UUIDField': 'uuid',
-}
 
 
 def _frozen(name, spec, doc):
@@ -372,11 +330,6 @@ def prefix_models(records, delegations):
     return tuple(found)
 
 
-def _invoke(linked, name, head, kw, *args, **kwargs):
-    """Call one catalog method once ``linked`` holds the built catalog."""
-    return getattr(linked[0], name)(*head, *args, **{**kw, **kwargs})
-
-
 def question_descriptors(records, delegations, linked, named_filters):
     """Questions for one built catalog, in document order.
 
@@ -454,42 +407,6 @@ def question_descriptors(records, delegations, linked, named_filters):
                 code=code, expr=tree,
             ))
     return tuple(questions)
-
-
-def _content_auth_permission(records, model):
-    """True when this content's ordinary rows terminate on ``auth.Permission``."""
-    concrete = model._meta.concrete_model
-    permission = Permission._meta.concrete_model
-    matched = [
-        record for record in records
-        if record.content_model._meta.concrete_model is concrete
-    ]
-    if not matched:
-        return False
-    for record in matched:
-        terminal = record.permission_model
-        if terminal is None or terminal._meta.concrete_model is not permission:
-            return False
-    return True
-
-
-def _prepare_conditions(filters, user_model):
-    """Check each stored condition and keep its resolved tree.
-
-    Object and principal field paths are checked against the models now.
-    The asking user and the grant are not known until the question.
-    """
-    prepared = {}
-    for key, pair in filters.items():
-        model, tree = pair
-        if not is_predicate(tree):
-            raise PermissionConditionError(
-                'Permission condition did not produce a comparison, '
-                '.contains(), boolean field, or combination with & and |.'
-            )
-        validate_expression(tree, model, user_model)
-        prepared[key] = pair
-    return prepared
 
 
 class Compiler(object):
@@ -1221,6 +1138,142 @@ class Compiler(object):
                 'Record user conditions and the override before '
                 'register().'
             )
+
+
+class RegistrationListener(object):
+    """Checks one registration call, then lets the log record it.
+
+    A missing field, a reverse relation, or a model that is not loaded
+    yet is left for ``ready``. Anything else raises at this call.
+    """
+
+    def __init__(self):
+        self._inner, self._saw_register = None, False
+
+    def register(self, **kwargs):
+        self._run('register', (), kwargs)
+
+    def add_named_filter(self, model, code, predicate):
+        self._run('add_named_filter', (model, code, predicate), {})
+
+    def set_user_condition(self, name, expr, on='*'):
+        self._run('set_user_condition', (name, expr), {'on': on})
+
+    def set_user_override(self, name, expr, on='user'):
+        self._run('set_user_override', (name, expr), {'on': on})
+
+    def _run(self, name, args, kwargs):
+        if name in ('set_user_condition', 'set_user_override') and self._saw_register:
+            raise TrustsConfigurationError(
+                'Record user conditions and the override before register().'
+            )
+        try:
+            inner = self._compiler()
+            if inner is None and name == 'register':
+                Compiler.build_public_registration(**kwargs)
+            elif inner is not None:
+                getattr(inner, name)(*args, **kwargs)
+        except (TrustsConfigurationError, AppRegistryNotReady) as exc:
+            if not _deferrable(exc):
+                raise
+        if name == 'register':
+            self._saw_register = True
+
+    def _compiler(self):
+        if self._inner is not None:
+            return self._inner
+        user = _loaded_user_model()
+        if user is None:
+            return None
+        self._inner = Compiler(
+            user_model=user, path='trusts.compile.compilers',
+            family='relationship',
+            query_compiler=Compiler.default_query_compiler(),
+        )
+        return self._inner
+_REGISTER_NAME = re.compile(r'[A-Za-z_]+')
+
+
+def _require_register_labels(name, description):
+    """Reject a ``name`` or ``description`` of the wrong type.
+
+    ``None`` means the caller omitted the argument. ``name`` is letters
+    and underscores. ``description`` is a string.
+    """
+    if name is not None and (
+        not isinstance(name, str) or _REGISTER_NAME.fullmatch(name) is None
+    ):
+        raise TrustsConfigurationError(
+            'register name must be letters and underscores, not %r.' % (name,)
+        )
+    if description is not None and not isinstance(description, str):
+        raise TrustsConfigurationError(
+            'register description must be a string, not %r.' % (description,)
+        )
+
+
+_ALONG_BOUND_MIN = 1
+
+
+_ALONG_BOUND_MAX = 64
+
+
+_IDENTITY_FAMILIES = {
+    'AutoField': 'integer',
+    'BigAutoField': 'integer',
+    'SmallAutoField': 'integer',
+    'IntegerField': 'integer',
+    'BigIntegerField': 'integer',
+    'SmallIntegerField': 'integer',
+    'PositiveIntegerField': 'integer',
+    'PositiveSmallIntegerField': 'integer',
+    'PositiveBigIntegerField': 'integer',
+    'CharField': 'text',
+    'TextField': 'text',
+    'SlugField': 'text',
+    'UUIDField': 'uuid',
+}
+
+
+def _invoke(linked, name, head, kw, *args, **kwargs):
+    """Call one catalog method once ``linked`` holds the built catalog."""
+    return getattr(linked[0], name)(*head, *args, **{**kw, **kwargs})
+
+
+def _content_auth_permission(records, model):
+    """True when this content's ordinary rows terminate on ``auth.Permission``."""
+    concrete = model._meta.concrete_model
+    permission = Permission._meta.concrete_model
+    matched = [
+        record for record in records
+        if record.content_model._meta.concrete_model is concrete
+    ]
+    if not matched:
+        return False
+    for record in matched:
+        terminal = record.permission_model
+        if terminal is None or terminal._meta.concrete_model is not permission:
+            return False
+    return True
+
+
+def _prepare_conditions(filters, user_model):
+    """Check each stored condition and keep its resolved tree.
+
+    Object and principal field paths are checked against the models now.
+    The asking user and the grant are not known until the question.
+    """
+    prepared = {}
+    for key, pair in filters.items():
+        model, tree = pair
+        if not is_predicate(tree):
+            raise PermissionConditionError(
+                'Permission condition did not produce a comparison, '
+                '.contains(), boolean field, or combination with & and |.'
+            )
+        validate_expression(tree, model, user_model)
+        prepared[key] = pair
+    return prepared
 
 
 def _validate_equal_paths(left_path, right_path, root):
@@ -2268,59 +2321,6 @@ def _reject_via_hops(record, conditions, named_filters):
     """Reject a user walk SQL cannot express, before the record is stored."""
     assert_hop_rules(record, conditions)
     assert_via_filters(record, named_filters)
-
-
-class RegistrationListener(object):
-    """Checks one registration call, then lets the log record it.
-
-    A missing field, a reverse relation, or a model that is not loaded
-    yet is left for ``ready``. Anything else raises at this call.
-    """
-
-    def __init__(self):
-        self._inner, self._saw_register = None, False
-
-    def register(self, **kwargs):
-        self._run('register', (), kwargs)
-
-    def add_named_filter(self, model, code, predicate):
-        self._run('add_named_filter', (model, code, predicate), {})
-
-    def set_user_condition(self, name, expr, on='*'):
-        self._run('set_user_condition', (name, expr), {'on': on})
-
-    def set_user_override(self, name, expr, on='user'):
-        self._run('set_user_override', (name, expr), {'on': on})
-
-    def _run(self, name, args, kwargs):
-        if name in ('set_user_condition', 'set_user_override') and self._saw_register:
-            raise TrustsConfigurationError(
-                'Record user conditions and the override before register().'
-            )
-        try:
-            inner = self._compiler()
-            if inner is None and name == 'register':
-                Compiler.build_public_registration(**kwargs)
-            elif inner is not None:
-                getattr(inner, name)(*args, **kwargs)
-        except (TrustsConfigurationError, AppRegistryNotReady) as exc:
-            if not _deferrable(exc):
-                raise
-        if name == 'register':
-            self._saw_register = True
-
-    def _compiler(self):
-        if self._inner is not None:
-            return self._inner
-        user = _loaded_user_model()
-        if user is None:
-            return None
-        self._inner = Compiler(
-            user_model=user, path='trusts.compile.compilers',
-            family='relationship',
-            query_compiler=Compiler.default_query_compiler(),
-        )
-        return self._inner
 
 
 def _deferrable(exc):

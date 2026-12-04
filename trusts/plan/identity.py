@@ -15,9 +15,6 @@ class ModelIdentity(object):
         self.model_name = model_name
         self.pk = pk
 
-    def as_tuple(self):
-        return (self.app_label, self.model_name, self.pk)
-
     def __eq__(self, other):
         if isinstance(other, Model):
             meta = other._meta.concrete_model._meta
@@ -35,3 +32,6 @@ class ModelIdentity(object):
         return 'ModelIdentity(%r, %r, %r)' % (
             self.app_label, self.model_name, self.pk,
         )
+
+    def as_tuple(self):
+        return (self.app_label, self.model_name, self.pk)
