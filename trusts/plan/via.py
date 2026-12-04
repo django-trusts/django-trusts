@@ -48,12 +48,10 @@ from trusts.plan.standards import (
 from trusts.plan.walk import (
     _column_equals,
     _far_membership,
-    _fk_stores_pk,
     _collection_field,
     _grant_walk_attname,
     _m2m_columns,
     _m2m_contains,
-    _pk_equals_sql,
     _quoted_column,
     _render_reach_sql,
     _require_along_renderer,
@@ -800,40 +798,23 @@ def _contains_sql(node, user_model, content_model, content, carriers, name, qn,
     if getattr(left, 'kind', None) != 'field' or left.root != 'user':
         raise _cannot(name)
     field, hops = _collection_field(user_model, left.path, _cannot(name))
-    if hops:
-        member = _other_operand(
-            node.right, user_model, content_model, content, carriers, name, qn,
-        )
-        if getattr(field, 'many_to_many', False) and not isinstance(field, ManyToManyRel):
-            return _m2m_contains(field, hops, member, (), qn).sql
-        if getattr(field, 'concrete', False) and (
-            getattr(field, 'many_to_one', False)
-            or getattr(field, 'one_to_one', False)
-        ):
-            return _column_equals(hops, field, member, (), qn).sql
-        raise _cannot(name)
-    if getattr(field, 'many_to_many', False):
-        # The member is the related row's PK. A non-PK ``to_field`` is
-        # joined, not compared to that PK. Local hops use ``hopm``.
-        member = _other_operand(
-            node.right, user_model, content_model, content, carriers, name, qn,
-        )
-        return _m2m_contains(
-            field, (), member, (), qn, 'hopm', 'hoppk',
-        ).sql
-    if getattr(field, 'concrete', False) and (
+    # Same membership SQL as an along row. A local primary-key link is
+    # parenthesized, and the probe aliases are ``cndm`` / ``cndpk``.
+    m2m = getattr(field, 'many_to_many', False) and (
+        not hops or not isinstance(field, ManyToManyRel)
+    )
+    link = getattr(field, 'concrete', False) and (
         getattr(field, 'many_to_one', False)
         or getattr(field, 'one_to_one', False)
-    ):
-        member = _other_operand(
-            node.right, user_model, content_model, content, carriers, name, qn,
-        )
-        if _fk_stores_pk(field):
-            return '{alias}.%s = %s' % (qn(field.column), member)
-        return _pk_equals_sql(
-            field, '{alias}.%s' % qn(field.column), member, qn, 'hoppk',
-        )
-    raise _cannot(name)
+    )
+    if not m2m and not link:
+        raise _cannot(name)
+    member = _other_operand(
+        node.right, user_model, content_model, content, carriers, name, qn,
+    )
+    if m2m:
+        return _m2m_contains(field, hops, member, (), qn).sql
+    return _column_equals(hops, field, member, (), qn).sql
 
 
 def _add_carrier(carriers, expr):
