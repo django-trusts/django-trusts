@@ -26,9 +26,10 @@ from django.db.models.expressions import Expression
 from django.db.models.lookups import Lookup
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, Tree
+from trusts.plan.grammar import (
+    ORDERED_KINDS, REACHABLE_KIND, REACHABLE_NAME, Tree, has_contains,
+)
 from trusts.plan.identity import ModelIdentity
-from trusts.plan.roots import WALK, has_contains, lower
 
 
 
@@ -129,67 +130,116 @@ def compare(kind, left, right, connection=None):
     )
 
 
-class SqlRoot(object):
-    """Row SQL. ``and`` / ``or`` / ``not`` join ``Expr`` values."""
+_SQL_KINDS = frozenset(('eq', 'ne')) | ORDERED_KINDS
 
-    def ready(self, node):
-        return WALK
 
-    def open_or(self, node):
-        return self
-
-    def combine_and(self, left, right):
+def emit_sql(node, ctx):
+    if not isinstance(node, Tree):
+        return ctx['leaf'](node)
+    kind = node.kind
+    if kind == 'and':
+        left = emit_sql(node.left, ctx)
+        right = emit_sql(node.right, ctx)
+        if ctx.get('drop_and_none'):
+            if left is None:
+                return right
+            if right is None:
+                return left
         return _and_expr(_as_expr(left), _as_expr(right))
-
-    def combine_or(self, left, right):
+    if kind == 'or':
+        skip = ctx.get('skip_or')
+        if skip is not None and skip(node):
+            return None
+        forced = ctx.get('force_or')
+        if forced:
+            previous = ctx['force']
+            ctx['force'] = True
+            try:
+                left = emit_sql(node.left, ctx)
+                right = emit_sql(node.right, ctx)
+            finally:
+                ctx['force'] = previous
+        else:
+            left = emit_sql(node.left, ctx)
+            right = emit_sql(node.right, ctx)
+        if ctx.get('or_strict') and (left is None or right is None):
+            raise ctx['or_error']
         return _or_expr(_as_expr(left), _as_expr(right))
-
-    def negate(self, value):
+    if kind == 'not':
+        value = emit_sql(node.item, ctx)
+        if value is None and ctx.get('negate_none'):
+            return None
         return _not_expr(_as_expr(value))
+    if kind == 'bare':
+        return ctx['boolean'](node)
+    if kind == 'contains':
+        return ctx['contains'](node)
+    if kind == REACHABLE_KIND:
+        return ctx['reachable'](node)
+    if kind in _SQL_KINDS:
+        return ctx['compare'](node)
+    return ctx['leaf'](node)
 
-    def leaf(self, node):
-        raise PermissionConditionError(
-            'Cannot lower condition node %r to SQL.' % (node,)
-        )
 
-    contains = leaf
+def row_sql(node, scope):
+    return emit_sql(node, {
+        'boolean': scope.boolean,
+        'contains': scope.leaf,
+        'reachable': scope.reachable,
+        'compare': scope.compare,
+        'leaf': scope.leaf,
+    })
 
 
-class QueryRoot(object):
-    """A queryset root. A tree with no ``.contains()`` is one predicate."""
+def emit_q(node, bindings, contains, leaf, compare=None, scalar=None,
+           reverse=False):
+    if compare is None:
+        compare = leaf
 
-    def ready(self, node):
-        scalar = self.is_scalar(node)
-        if isinstance(node, Tree) and node.kind == 'not' and not (
-            scalar and not has_contains(node)
+    def walk_q(node):
+        is_scalar = True if scalar is None else scalar(node)
+        contained = has_contains(node)
+        if (
+            isinstance(node, Tree)
+            and node.kind == 'not'
+            and not (is_scalar and not contained)
         ):
-            return self.leaf(node)
-        if scalar and not has_contains(node):
-            return permission_q(node, self.bindings())
-        return WALK
+            return leaf(node)
+        if is_scalar and not contained:
+            bound = bindings() if callable(bindings) else bindings
+            return permission_q(node, bound)
+        if not isinstance(node, Tree):
+            return leaf(node)
+        kind = node.kind
+        if kind == 'and':
+            left = walk_q(node.left)
+            right = walk_q(node.right)
+            if reverse and (left is None or right is None):
+                return None
+            return left & right
+        if kind == 'or':
+            left = walk_q(node.left)
+            right = walk_q(node.right)
+            if reverse:
+                if left is None:
+                    return right
+                if right is None:
+                    return left
+            return left | right
+        if kind == 'contains':
+            return contains(node)
+        if kind in _SQL_KINDS:
+            return compare(node)
+        return leaf(node)
 
-    def is_scalar(self, node):
-        return True
+    return walk_q(node)
 
-    def bindings(self):
-        raise NotImplementedError
 
-    def open_or(self, node):
-        return self
-
-    def combine_and(self, left, right):
-        return left & right
-
-    def combine_or(self, left, right):
-        return left | right
-
-    def leaf(self, node):
-        raise PermissionConditionError(
-            'Permission condition did not produce a comparison, '
-            '%s(), .contains(), or boolean field.' % REACHABLE_NAME
-        )
-
-    negate = boolean = reachable = compare = contains = leaf
+def object_leaf(node):
+    raise PermissionConditionError(
+        'Permission condition did not produce a comparison, '
+        '%s(), .contains(), or boolean field.' % REACHABLE_NAME
+    )
 
 
 def prepare_value(value):
@@ -494,7 +544,7 @@ def reachable_operand(model, path, source, qn, query=None, raw_alias=None):
     return Operand('(1=0)', (), reached_sql, reached_params, False)
 
 
-class Scope(SqlRoot):
+class Scope(object):
     """How a root becomes a row. Bindings name alias, pk, or permission."""
 
     def __init__(self, bindings, qn, connection, alias_sql,
@@ -538,6 +588,11 @@ class Scope(SqlRoot):
         return compare(
             node.kind, self.operand(node.left), self.operand(node.right),
             self.connection,
+        )
+
+    def leaf(self, node):
+        raise PermissionConditionError(
+            'Cannot lower condition node %r to SQL.' % (node,)
         )
 
     def operand(self, node):
@@ -787,7 +842,7 @@ class PermissionPredicate(Expression):
         qn = connection.ops.quote_name
         raw = compiler.query.get_initial_alias()
         alias = qn(raw)
-        expr = lower(self.node, Scope(
+        expr = row_sql(self.node, Scope(
             self.bindings, qn, connection, alias,
             query=compiler.query, raw_alias=raw,
         ))

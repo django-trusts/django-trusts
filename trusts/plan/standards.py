@@ -18,7 +18,7 @@ from django.db.models import BooleanField, F, Q
 from django.db.models.expressions import RawSQL
 
 from trusts.plan.conditions import (
-    _Check,
+    _visit,
     capture_expression,
     require_boolean_field,
     validate_expression,
@@ -26,7 +26,7 @@ from trusts.plan.conditions import (
 from trusts.plan.grammar import (
     ORDERED_KINDS, Tree, contains_call, unsupported,
 )
-from trusts.plan.trivalent import QueryRoot, identity_lookup, lower
+from trusts.plan.trivalent import emit_q, identity_lookup
 from trusts.plan.writers import (
     contains_q,
     member_pk,
@@ -148,7 +148,7 @@ def validate_user_rule(model, expr, name):
     through a relation. Comparisons and ``.contains()`` use the shared
     expression checker. ``model`` is the principal model.
     """
-    lower(expr, _UserRule(model, name))
+    _visit(expr, _UserRule(model, name))
 
 
 def concrete_rule(expr, name, user_model):
@@ -231,7 +231,7 @@ def _require_user_boolean(model, node, name):
     )
 
 
-class _UserRule(_Check):
+class _UserRule(object):
     """User-rule checks. Comparisons reuse the expression checker."""
 
     def __init__(self, model, name):
@@ -275,27 +275,18 @@ def _user_bindings(path, scope):
     return {'user': ('alias', scope, prefix)}
 
 
-class _UserQuery(QueryRoot):
-    """User-condition ``Q``. Ordered comparisons and SQL functions reject."""
-
-    def __init__(self, path, scope, user_model):
-        self.path = path
-        self.scope = scope
-        self.user_model = user_model
-
-    def bindings(self):
-        return _user_bindings(self.path, self.scope)
-
-    def contains(self, node):
-        return _compile_user_contains(self.path, node, self.user_model)
-
-    def leaf(self, node):
-        kind = getattr(node, 'kind', None)
-        raise unsupported(kind if kind is not None else node, 'a user condition')
+def _user_leaf(node):
+    kind = getattr(node, 'kind', None)
+    raise unsupported(kind if kind is not None else node, 'a user condition')
 
 
 def _compile(path, expr, scope, user_model):
-    return lower(expr, _UserQuery(path, scope, user_model))
+    return emit_q(
+        expr,
+        lambda: _user_bindings(path, scope),
+        lambda node: _compile_user_contains(path, node, user_model),
+        _user_leaf,
+    )
 
 
 def _compile_user_contains(path, node, user_model):

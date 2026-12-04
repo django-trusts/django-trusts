@@ -89,7 +89,6 @@ from trusts.plan.grammar import (
 )
 from trusts.plan.identity import ModelIdentity
 from trusts.plan.rewrites import CallInput
-from trusts.plan.roots import WALK, lower
 from trusts.plan.trivalent import relation_hops, split_value_path
 from trusts.utils import parse_perm_code
 
@@ -788,26 +787,29 @@ def _validate_bare(node, model, user_model):
     require_boolean_field(host, item.path, ref, where='a named filter')
 
 
-class _Check(object):
-    """A validating root. The walk visits every node. Nothing is emitted."""
-
-    def ready(self, node):
-        return WALK
-
-    def open_or(self, node):
-        return self
-
-    def combine_and(self, left, right):
+def _visit(node, root):
+    if not isinstance(node, Tree):
+        return root.leaf(node)
+    kind = node.kind
+    if kind in ('and', 'or'):
+        _visit(node.left, root)
+        _visit(node.right, root)
         return None
-
-    def combine_or(self, left, right):
+    if kind == 'not':
+        _visit(node.item, root)
         return None
+    if kind == 'bare':
+        return root.boolean(node)
+    if kind == 'contains':
+        return root.contains(node)
+    if kind == REACHABLE_KIND:
+        return root.reachable(node)
+    if kind in ('eq', 'ne') or kind in ORDERED_KINDS:
+        return root.compare(node)
+    return root.leaf(node)
 
-    def negate(self, value):
-        return None
 
-
-class _ExpressionCheck(_Check):
+class _ExpressionCheck(object):
     """Named-filter and user-expression paths and operand types."""
 
     def __init__(self, model, user_model):
@@ -833,14 +835,14 @@ class _ExpressionCheck(_Check):
                     '%s() needs a relation. A root alone is not a path.'
                     % REACHABLE_NAME
                 )
-        lower(node.item, self)
+        _visit(node.item, self)
         require_lowerable_operand(
             node.item, self.model, self.user_model, reachable=True,
         )
 
     def compare(self, node):
-        lower(node.left, self)
-        lower(node.right, self)
+        _visit(node.left, self)
+        _visit(node.right, self)
         require_lowerable_operand(
             node.left, self.model, self.user_model, reachable=False,
         )
@@ -854,7 +856,7 @@ class _ExpressionCheck(_Check):
             return
         if _node(node, 'call'):
             for arg in node.item:
-                lower(arg, self)
+                _visit(arg, self)
             for item in walk(node):
                 if item.kind == 'field':
                     require_lowerable_operand(
@@ -886,7 +888,7 @@ class _ExpressionCheck(_Check):
 
 
 def _validate_node(node, model, user_model):
-    lower(node, _ExpressionCheck(model, user_model))
+    _visit(node, _ExpressionCheck(model, user_model))
 
 
 _PARSED_NAMED_FILTERS = {}

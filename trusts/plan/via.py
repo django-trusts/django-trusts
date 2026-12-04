@@ -25,18 +25,14 @@ from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.rewrites import CallInput
 from trusts.plan.trivalent import (
     Operand,
-    SqlRoot,
     _forward_fk,
-    _and_expr,
     _as_expr,
-    _not_expr,
-    _or_expr,
     _reached_text,
     compare,
     embed_and,
+    emit_sql,
     reachable_operand,
     field_operand,
-    lower,
     pk_operand,
     relation_pk_name,
     relation_target,
@@ -264,85 +260,6 @@ def assert_via_filters(record, named_filters):
             trees.append(tree)
     if trees:
         _render_hop(record, (), trees, None, lambda name: name)
-
-
-class Hop(SqlRoot):
-    """One via hop. Subtrees that never mention the user drop out."""
-
-    def __init__(self, user_model, content_model, content, carriers, name, qn,
-                 force):
-        self.user_model = user_model
-        self.content_model = content_model
-        self.content = content
-        self.carriers = carriers
-        self.name = name
-        self.qn = qn
-        self.force = force
-
-    def open_or(self, node):
-        if not self.force and not _mentions(node, 'user'):
-            return None
-        if self.force:
-            return self
-        return Hop(
-            self.user_model, self.content_model, self.content, self.carriers,
-            self.name, self.qn, True,
-        )
-
-    def combine_and(self, left, right):
-        if left is None:
-            return right
-        if right is None:
-            return left
-        return _and_expr(_as_expr(left), _as_expr(right))
-
-    def combine_or(self, left, right):
-        if left is None or right is None:
-            raise _cannot(self.name)
-        return _or_expr(_as_expr(left), _as_expr(right))
-
-    def negate(self, value):
-        if value is None:
-            return None
-        return _not_expr(_as_expr(value))
-
-    def boolean(self, node):
-        return lower(node.item, self)
-
-    def compare(self, node):
-        if node.kind not in ('eq', 'ne'):
-            raise _cannot(self.name)
-        return _compare_sql(
-            node, self.user_model, self.content_model, self.content,
-            self.carriers, self.name, self.qn, self.force,
-        )
-
-    def contains(self, node):
-        return _contains_sql(
-            node, self.user_model, self.content_model, self.content,
-            self.carriers, self.name, self.qn, self.force,
-        )
-
-    def reachable(self, node):
-        if not self.force and not _mentions(node, 'user'):
-            return None
-        field = node.item
-        if getattr(field, 'kind', None) != 'field' or field.root != 'user':
-            raise _cannot(self.name)
-        try:
-            return _reached_text(reachable_operand(
-                self.user_model, field.path, ('alias', '{alias}'), self.qn,
-            ).reached_sql)
-        except PermissionConditionError as exc:
-            raise _cannot(self.name) from exc
-
-    def leaf(self, node):
-        if getattr(node, 'kind', None) == 'field':
-            return _field_sql(
-                node, self.user_model, self.content_model, self.content,
-                self.carriers, self.name, self.qn, self.force,
-            )
-        raise _cannot(self.name)
 
 
 def protected_row(queryset):
@@ -610,6 +527,57 @@ def _cannot(name):
     )
 
 
+def _via_ctx(user_model, content_model, content, carriers, name, qn, force):
+    ctx = {'force': force, 'drop_and_none': True, 'force_or': True,
+           'or_strict': True, 'or_error': _cannot(name), 'negate_none': True}
+
+    def skip_or(node):
+        return not ctx['force'] and not _mentions(node, 'user')
+
+    def compare(node):
+        if node.kind not in ('eq', 'ne'):
+            raise _cannot(name)
+        return _compare_sql(
+            node, user_model, content_model, content, carriers, name, qn,
+            ctx['force'],
+        )
+
+    def contains(node):
+        return _contains_sql(
+            node, user_model, content_model, content, carriers, name, qn,
+            ctx['force'],
+        )
+
+    def reachable(node):
+        if not ctx['force'] and not _mentions(node, 'user'):
+            return None
+        field = node.item
+        if getattr(field, 'kind', None) != 'field' or field.root != 'user':
+            raise _cannot(name)
+        try:
+            return _reached_text(reachable_operand(
+                user_model, field.path, ('alias', '{alias}'), qn,
+            ).reached_sql)
+        except PermissionConditionError as exc:
+            raise _cannot(name) from exc
+
+    def leaf(node):
+        if getattr(node, 'kind', None) == 'field':
+            return _field_sql(
+                node, user_model, content_model, content, carriers, name, qn,
+                ctx['force'],
+            )
+        raise _cannot(name)
+
+    ctx['skip_or'] = skip_or
+    ctx['boolean'] = lambda node: emit_sql(node.item, ctx)
+    ctx['compare'] = compare
+    ctx['contains'] = contains
+    ctx['reachable'] = reachable
+    ctx['leaf'] = leaf
+    return ctx
+
+
 def _render_hop(record, rules, filters, content, qn):
     """Return ``(template, carriers)``. An empty template is no hop."""
     token = _hop_record.set(record)
@@ -623,13 +591,13 @@ def _render_hop(record, rules, filters, content, qn):
         for name, expr, skipped in rules:
             if skipped:
                 continue
-            rendered = lower(expr, Hop(
+            rendered = emit_sql(expr, _via_ctx(
                 user_model, content_model, content, carriers, name, qn, True,
             ))
             if rendered:
                 parts.append(embed_and(_as_expr(rendered)))
         for expr in filters:
-            rendered = lower(expr, Hop(
+            rendered = emit_sql(expr, _via_ctx(
                 user_model, content_model, content, carriers, None, qn, False,
             ))
             if rendered:

@@ -45,7 +45,7 @@ from trusts.plan.trivalent import (
     reachable_operand,
     field_operand,
     permission_q,
-    lower,
+    row_sql,
     Scope,
 )
 from trusts.plan.writers import _filter_bindings, compile_to_q
@@ -183,7 +183,7 @@ class UnknownLoweringTests(TransactionTestCase):
                 scope = Scope(
                     _bindings(Desk), quoted, connection, alias,
                 )
-                expr = lower(node, scope)
+                expr = row_sql(node, scope)
                 table = quoted(Desk._meta.db_table)
                 sql = 'SELECT %s.%s FROM %s AS %s WHERE %s' % (
                     alias, quoted(Desk._meta.pk.column), table, alias, expr.sql,

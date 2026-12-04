@@ -17,7 +17,6 @@ from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.trivalent import (
     Expr,
     Scope,
-    SqlRoot,
     _export_param,
     _exporting,
     _forward_fk,
@@ -26,8 +25,8 @@ from trusts.plan.trivalent import (
     _reverse_one_to_one,
     _runtime_param,
     embed_and,
+    emit_sql,
     field_operand,
-    lower,
     pk_operand,
 )
 from trusts.plan.writers import member_pk
@@ -55,7 +54,36 @@ def prove_walk_condition(node, model):
 
 def compile_walk_condition(node, model, connection):
     """SQL for ``node`` on one walked row. ``{alias}`` names that row."""
-    return lower(node, _Along(model, connection))
+    quoted = connection.ops.quote_name
+    scope = Scope(
+        {'row': ('alias', model, ())}, quoted, connection, '{alias}',
+    )
+
+    def guard(call):
+        try:
+            return call()
+        except PermissionConditionError:
+            raise
+        except Exception as exc:
+            raise PermissionConditionError(
+                'This condition cannot be rendered in SQL: %s' % exc
+            ) from exc
+
+    def compare(item):
+        found = _identity_comparison(item, model, quoted)
+        if found is not None:
+            return found
+        return guard(lambda: scope.compare(item))
+
+    return emit_sql(node, {
+        'boolean': lambda item: guard(lambda: scope.boolean(item)),
+        'reachable': lambda item: guard(lambda: scope.reachable(item)),
+        'leaf': lambda item: guard(lambda: scope.leaf(item)),
+        'compare': compare,
+        'contains': lambda item: _contains_expr(item, model, quoted),
+    })
+
+
 _DJANGO_SQLITE3 = 'django.db.backends.sqlite3'
 
 
@@ -224,46 +252,6 @@ def _prepare_walk(walk, connection):
         _CompiledWalk(walk, embed_and(expr)),
         _condition_params(expr.params, connection),
     )
-
-
-class _Along(SqlRoot):
-    """Along-row SQL. Identity comparisons stay off ``correlated()``."""
-
-    def __init__(self, model, connection):
-        self.model = model
-        self.connection = connection
-        self.qn = connection.ops.quote_name
-        self.scope = Scope(
-            {'row': ('alias', model, ())}, self.qn, connection, '{alias}',
-        )
-
-    def compare(self, node):
-        found = _identity_comparison(node, self.model, self.qn)
-        if found is not None:
-            return found
-        return self._scope(node)
-
-    def contains(self, node):
-        return _contains_expr(node, self.model, self.qn)
-
-    def boolean(self, node):
-        return self._scope(node)
-
-    def reachable(self, node):
-        return self._scope(node)
-
-    def leaf(self, node):
-        return self._scope(node)
-
-    def _scope(self, node):
-        try:
-            return lower(node, self.scope)
-        except PermissionConditionError:
-            raise
-        except Exception as exc:
-            raise PermissionConditionError(
-                'This condition cannot be rendered in SQL: %s' % exc
-            ) from exc
 
 
 def _link_ends(field):

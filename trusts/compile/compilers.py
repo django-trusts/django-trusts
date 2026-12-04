@@ -61,7 +61,7 @@ from trusts.errors import PermissionConditionError, TrustsConfigurationError
 T = TypeVar('T', bound=Model)
 from trusts.compile.catalogs import Catalog, Question
 from trusts.plan.conditions import (
-    _Check,
+    _visit,
     capture_expression,
     check_comparison_types,
     check_const_member,
@@ -74,7 +74,6 @@ from trusts.plan.conditions import (
     require_lowerable_operand,
     resolve_field_path,
 )
-from trusts.plan.roots import lower
 from trusts.plan.relations import PlanQueryCompiler, RelationPlan, bind_checked_user
 from trusts.plan.standards import (
     UserCondition,
@@ -1339,7 +1338,7 @@ def _reject_check_hop(node, where, *, member):
     )
 
 
-class _RelationCheck(_Check):
+class _RelationCheck(object):
     """Registration-time relation predicate. Zero SQL."""
 
     def __init__(self, root, permission_model, *, permission_target=None,
@@ -1402,7 +1401,7 @@ def _validate_relation_node(node, root, permission_model, *,
                             permission_target=None, delegated=False,
                             matches=None, registered_permission=None,
                             row_value=False):
-    lower(node, _RelationCheck(
+    _visit(node, _RelationCheck(
         root, permission_model, permission_target=permission_target,
         delegated=delegated, matches=matches,
         registered_permission=registered_permission, row_value=row_value,
