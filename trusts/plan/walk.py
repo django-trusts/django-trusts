@@ -24,6 +24,7 @@ from trusts.plan.trivalent import (
     _not_expr,
     _reverse_one_to_one,
     _runtime_param,
+    _Sql,
     embed_and,
     emit_sql,
     field_operand,
@@ -69,19 +70,19 @@ def compile_walk_condition(node, model, connection):
                 'This condition cannot be rendered in SQL: %s' % exc
             ) from exc
 
-    def compare(item):
+    def compare(item, ops):
         found = _identity_comparison(item, model, quoted)
         if found is not None:
             return found
         return guard(lambda: scope.compare(item))
 
-    return emit_sql(node, {
-        'boolean': lambda item: guard(lambda: scope.boolean(item)),
-        'reachable': lambda item: guard(lambda: scope.reachable(item)),
-        'leaf': lambda item: guard(lambda: scope.leaf(item)),
-        'compare': compare,
-        'contains': lambda item: _contains_expr(item, model, quoted),
-    })
+    return emit_sql(node, _Sql(
+        boolean=lambda item, ops: guard(lambda: scope.boolean(item)),
+        contains=lambda item, ops: _contains_expr(item, model, quoted),
+        reachable=lambda item, ops: guard(lambda: scope.reachable(item)),
+        compare=compare,
+        leaf=lambda item, ops: guard(lambda: scope.leaf(item)),
+    ))
 
 
 _DJANGO_SQLITE3 = 'django.db.backends.sqlite3'

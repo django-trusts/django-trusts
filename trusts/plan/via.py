@@ -29,6 +29,7 @@ from trusts.plan.trivalent import (
     _as_expr,
     _reached_text,
     compare,
+    _Sql,
     embed_and,
     emit_sql,
     reachable_operand,
@@ -525,29 +526,26 @@ def _cannot(name):
     )
 
 
-def _via_ctx(user_model, content_model, content, carriers, name, qn, force):
-    ctx = {'force': force, 'drop_and_none': True, 'force_or': True,
-           'or_strict': True, 'or_error': _cannot(name), 'negate_none': True}
+def _via_ops(user_model, content_model, content, carriers, name, qn, force):
+    def skip_or(node, ops):
+        return not ops.force and not _mentions(node, 'user')
 
-    def skip_or(node):
-        return not ctx['force'] and not _mentions(node, 'user')
-
-    def compare(node):
+    def compare(node, ops):
         if node.kind not in ('eq', 'ne'):
             raise _cannot(name)
         return _compare_sql(
             node, user_model, content_model, content, carriers, name, qn,
-            ctx['force'],
+            ops.force,
         )
 
-    def contains(node):
+    def contains(node, ops):
         return _contains_sql(
             node, user_model, content_model, content, carriers, name, qn,
-            ctx['force'],
+            ops.force,
         )
 
-    def reachable(node):
-        if not ctx['force'] and not _mentions(node, 'user'):
+    def reachable(node, ops):
+        if not ops.force and not _mentions(node, 'user'):
             return None
         field = node.item
         if getattr(field, 'kind', None) != 'field' or field.root != 'user':
@@ -559,21 +557,28 @@ def _via_ctx(user_model, content_model, content, carriers, name, qn, force):
         except PermissionConditionError as exc:
             raise _cannot(name) from exc
 
-    def leaf(node):
+    def leaf(node, ops):
         if getattr(node, 'kind', None) == 'field':
             return _field_sql(
                 node, user_model, content_model, content, carriers, name, qn,
-                ctx['force'],
+                ops.force,
             )
         raise _cannot(name)
 
-    ctx['skip_or'] = skip_or
-    ctx['boolean'] = lambda node: emit_sql(node.item, ctx)
-    ctx['compare'] = compare
-    ctx['contains'] = contains
-    ctx['reachable'] = reachable
-    ctx['leaf'] = leaf
-    return ctx
+    return _Sql(
+        boolean=lambda node, ops: emit_sql(node.item, ops),
+        contains=contains,
+        reachable=reachable,
+        compare=compare,
+        leaf=leaf,
+        force=force,
+        drop_and_none=True,
+        skip_or=skip_or,
+        force_or=True,
+        or_strict=True,
+        or_error=_cannot(name),
+        negate_none=True,
+    )
 
 
 def _render_hop(record, rules, filters, content, qn):
@@ -589,13 +594,13 @@ def _render_hop(record, rules, filters, content, qn):
         for name, expr, skipped in rules:
             if skipped:
                 continue
-            rendered = emit_sql(expr, _via_ctx(
+            rendered = emit_sql(expr, _via_ops(
                 user_model, content_model, content, carriers, name, qn, True,
             ))
             if rendered:
                 parts.append(embed_and(_as_expr(rendered)))
         for expr in filters:
-            rendered = emit_sql(expr, _via_ctx(
+            rendered = emit_sql(expr, _via_ops(
                 user_model, content_model, content, carriers, None, qn, False,
             ))
             if rendered:

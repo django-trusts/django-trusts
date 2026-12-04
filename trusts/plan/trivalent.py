@@ -17,6 +17,7 @@ This module does not choose which content row a ``via=`` carrier reads.
 """
 
 import copy
+from collections import namedtuple
 from datetime import datetime
 from decimal import Decimal
 
@@ -136,106 +137,108 @@ def compare(kind, left, right, connection=None):
 _SQL_KINDS = frozenset(('eq', 'ne')) | ORDERED_KINDS
 
 
-def emit_sql(node, ctx):
+# Callbacks are ``fn(node, ops)``. ``force`` is replaced for the children
+# of an ``or`` when ``force_or`` is set. The record itself is not mutated.
+_Sql = namedtuple('_Sql', (
+    'boolean', 'contains', 'reachable', 'compare', 'leaf',
+    'force', 'drop_and_none', 'skip_or', 'force_or',
+    'or_strict', 'or_error', 'negate_none',
+), defaults=(False, False, None, False, False, None, False))
+
+
+def emit_sql(node, ops):
     if not isinstance(node, Tree):
-        return ctx['leaf'](node)
+        return ops.leaf(node, ops)
     kind = node.kind
     if kind == 'and':
-        left = emit_sql(node.left, ctx)
-        right = emit_sql(node.right, ctx)
-        if ctx.get('drop_and_none'):
+        left = emit_sql(node.left, ops)
+        right = emit_sql(node.right, ops)
+        if ops.drop_and_none:
             if left is None:
                 return right
             if right is None:
                 return left
         return _and_expr(_as_expr(left), _as_expr(right))
     if kind == 'or':
-        skip = ctx.get('skip_or')
-        if skip is not None and skip(node):
+        if ops.skip_or is not None and ops.skip_or(node, ops):
             return None
-        forced = ctx.get('force_or')
-        if forced:
-            previous = ctx['force']
-            ctx['force'] = True
-            try:
-                left = emit_sql(node.left, ctx)
-                right = emit_sql(node.right, ctx)
-            finally:
-                ctx['force'] = previous
-        else:
-            left = emit_sql(node.left, ctx)
-            right = emit_sql(node.right, ctx)
-        if ctx.get('or_strict') and (left is None or right is None):
-            raise ctx['or_error']
+        child = ops._replace(force=True) if ops.force_or else ops
+        left = emit_sql(node.left, child)
+        right = emit_sql(node.right, child)
+        if ops.or_strict and (left is None or right is None):
+            raise ops.or_error
         return _or_expr(_as_expr(left), _as_expr(right))
     if kind == 'not':
-        value = emit_sql(node.item, ctx)
-        if value is None and ctx.get('negate_none'):
+        value = emit_sql(node.item, ops)
+        if value is None and ops.negate_none:
             return None
         return _not_expr(_as_expr(value))
     if kind == 'bare':
-        return ctx['boolean'](node)
+        return ops.boolean(node, ops)
     if kind == 'contains':
-        return ctx['contains'](node)
+        return ops.contains(node, ops)
     if kind == REACHABLE_KIND:
-        return ctx['reachable'](node)
+        return ops.reachable(node, ops)
     if kind in _SQL_KINDS:
-        return ctx['compare'](node)
-    return ctx['leaf'](node)
+        return ops.compare(node, ops)
+    return ops.leaf(node, ops)
 
 
 def row_sql(node, scope):
-    return emit_sql(node, {
-        'boolean': scope.boolean,
-        'contains': scope.leaf,
-        'reachable': scope.reachable,
-        'compare': scope.compare,
-        'leaf': scope.leaf,
-    })
+    return emit_sql(node, _Sql(
+        boolean=scope.boolean,
+        contains=scope.leaf,
+        reachable=scope.reachable,
+        compare=scope.compare,
+        leaf=scope.leaf,
+    ))
 
 
 def emit_q(node, bindings, contains, leaf, compare=None, scalar=None,
            reverse=False):
-    if compare is None:
-        compare = leaf
-
-    def walk_q(node):
-        is_scalar = True if scalar is None else scalar(node)
-        contained = has_contains(node)
-        if (
-            isinstance(node, Tree)
-            and node.kind == 'not'
-            and not (is_scalar and not contained)
-        ):
-            return leaf(node)
-        if is_scalar and not contained:
-            bound = bindings() if callable(bindings) else bindings
-            return permission_q(node, bound)
-        if not isinstance(node, Tree):
-            return leaf(node)
-        kind = node.kind
-        if kind == 'and':
-            left = walk_q(node.left)
-            right = walk_q(node.right)
-            if reverse and (left is None or right is None):
-                return None
-            return left & right
-        if kind == 'or':
-            left = walk_q(node.left)
-            right = walk_q(node.right)
-            if reverse:
-                if left is None:
-                    return right
-                if right is None:
-                    return left
-            return left | right
-        if kind == 'contains':
-            return contains(node)
-        if kind in _SQL_KINDS:
-            return compare(node)
+    compare = leaf if compare is None else compare
+    is_scalar = True if scalar is None else scalar(node)
+    contained = has_contains(node)
+    if (
+        isinstance(node, Tree)
+        and node.kind == 'not'
+        and not (is_scalar and not contained)
+    ):
         return leaf(node)
-
-    return walk_q(node)
+    if is_scalar and not contained:
+        bound = bindings() if callable(bindings) else bindings
+        return permission_q(node, bound)
+    if not isinstance(node, Tree):
+        return leaf(node)
+    kind = node.kind
+    if kind == 'and':
+        left = emit_q(
+            node.left, bindings, contains, leaf, compare, scalar, reverse,
+        )
+        right = emit_q(
+            node.right, bindings, contains, leaf, compare, scalar, reverse,
+        )
+        if reverse and (left is None or right is None):
+            return None
+        return left & right
+    if kind == 'or':
+        left = emit_q(
+            node.left, bindings, contains, leaf, compare, scalar, reverse,
+        )
+        right = emit_q(
+            node.right, bindings, contains, leaf, compare, scalar, reverse,
+        )
+        if reverse:
+            if left is None:
+                return right
+            if right is None:
+                return left
+        return left | right
+    if kind == 'contains':
+        return contains(node)
+    if kind in _SQL_KINDS:
+        return compare(node)
+    return leaf(node)
 
 
 def object_leaf(node):
@@ -559,7 +562,7 @@ class Scope(object):
         self.query = query
         self.raw_alias = raw_alias
 
-    def boolean(self, node):
+    def boolean(self, node, ops=None):
         operand = self.operand(node.item)
         field = operand.output_field
         if (
@@ -581,19 +584,19 @@ class Scope(object):
             )
         return self.leaf(node)
 
-    def reachable(self, node):
+    def reachable(self, node, ops=None):
         operand = self.reachable_operand(node.item)
         return Expr(
             _reached_text(operand.reached_sql), operand.reached_params,
         )
 
-    def compare(self, node):
+    def compare(self, node, ops=None):
         return compare(
             node.kind, self.operand(node.left), self.operand(node.right),
             self.connection,
         )
 
-    def leaf(self, node):
+    def leaf(self, node, ops=None):
         raise PermissionConditionError(
             'Cannot lower condition node %r to SQL.' % (node,)
         )
