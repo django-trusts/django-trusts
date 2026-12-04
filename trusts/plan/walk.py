@@ -12,33 +12,27 @@ from django.db.models import F, Model, Q
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
-from trusts.plan.conditions import ModelIdentity
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.trivalent import (
     Expr,
     Scope,
-    _and_expr,
     _export_param,
     _exporting,
+    _forward_fk,
+    _names_attname,
     _not_expr,
-    _or_expr,
+    _reverse_one_to_one,
     _runtime_param,
+    _Sql,
     embed_and,
+    emit_sql,
     field_operand,
-    lower,
     pk_operand,
 )
 from trusts.plan.writers import member_pk
 
 
-_DJANGO_SQLITE3 = 'django.db.backends.sqlite3'
-
-
-_ALONG_ENGINES = frozenset((
-    _DJANGO_SQLITE3,
-    'django.db.backends.postgresql',
-    'django.db.backends.mysql',
-))
 
 
 def along_connection_supported(connection):
@@ -52,6 +46,53 @@ def along_connection_supported(connection):
     if engine not in _ALONG_ENGINES:
         return False
     return getattr(connection, 'mysql_is_mariadb', False) is not True
+
+
+def prove_walk_condition(node, model):
+    """Reject a condition that cannot be rendered. No query is issued."""
+    compile_walk_condition(node, model, _ProofConnection())
+
+
+def compile_walk_condition(node, model, connection):
+    """SQL for ``node`` on one walked row. ``{alias}`` names that row."""
+    quoted = connection.ops.quote_name
+    scope = Scope(
+        {'row': ('alias', model, ())}, quoted, connection, '{alias}',
+    )
+
+    def guard(call):
+        try:
+            return call()
+        except PermissionConditionError:
+            raise
+        except Exception as exc:
+            raise PermissionConditionError(
+                'This condition cannot be rendered in SQL: %s' % exc
+            ) from exc
+
+    def compare(item, ops):
+        found = _identity_comparison(item, model, quoted)
+        if found is not None:
+            return found
+        return guard(lambda: scope.compare(item))
+
+    return emit_sql(node, _Sql(
+        boolean=lambda item, ops: guard(lambda: scope.boolean(item)),
+        contains=lambda item, ops: _contains_expr(item, model, quoted),
+        reachable=lambda item, ops: guard(lambda: scope.reachable(item)),
+        compare=compare,
+        leaf=lambda item, ops: guard(lambda: scope.leaf(item)),
+    ))
+
+
+_DJANGO_SQLITE3 = 'django.db.backends.sqlite3'
+
+
+_ALONG_ENGINES = frozenset((
+    _DJANGO_SQLITE3,
+    'django.db.backends.postgresql',
+    'django.db.backends.mysql',
+))
 
 
 def _require_along_renderer(connection):
@@ -214,62 +255,6 @@ def _prepare_walk(walk, connection):
     )
 
 
-def prove_walk_condition(node, model):
-    """Reject a condition that cannot be rendered. No query is issued."""
-    compile_walk_condition(node, model, _ProofConnection())
-
-
-def compile_walk_condition(node, model, connection):
-    """SQL for ``node`` on one walked row. ``{alias}`` names that row."""
-    return _lower_walk_node(node, model, connection)
-
-
-def _lower_walk_node(node, model, connection):
-    qn = connection.ops.quote_name
-    identity = _identity_comparison(node, model, qn)
-    if identity is not None:
-        return identity
-    if node.kind == 'contains':
-        return _contains_expr(node, model, qn)
-    if node.kind in ('and', 'or'):
-        left = _lower_walk_node(node.left, model, connection)
-        right = _lower_walk_node(node.right, model, connection)
-        if node.kind == 'and':
-            return _and_expr(left, right)
-        return _or_expr(left, right)
-    if node.kind == 'not':
-        return _not_expr(_lower_walk_node(node.item, model, connection))
-    try:
-        return lower(node, Scope(
-            {'row': ('alias', model, ())}, qn, connection, '{alias}',
-        ))
-    except PermissionConditionError:
-        raise
-    except Exception as exc:
-        raise PermissionConditionError(
-            'This condition cannot be rendered in SQL: %s' % exc
-        ) from exc
-
-
-def _forward_link(field):
-    """Concrete forward FK or one-to-one, including a non-PK ``to_field``."""
-    return bool(
-        getattr(field, 'concrete', False)
-        and (
-            getattr(field, 'many_to_one', False)
-            or getattr(field, 'one_to_one', False)
-        )
-    )
-
-
-def _reverse_link(field):
-    """Reverse one-to-one. The forward key lives on the related row."""
-    return bool(
-        getattr(field, 'one_to_one', False)
-        and not getattr(field, 'concrete', False)
-    )
-
-
 def _link_ends(field):
     """``(related model, column on that row, column on the previous row)``.
 
@@ -277,9 +262,9 @@ def _link_ends(field):
     one-to-one stores it on the related row. Either column may be a
     non-PK ``to_field`` or a ``db_column``.
     """
-    if _forward_link(field):
+    if _forward_fk(field):
         return field.remote_field.model, field.target_field.column, field.column
-    if _reverse_link(field):
+    if _reverse_one_to_one(field):
         forward = field.field
         return field.related_model, forward.column, forward.target_field.column
     raise PermissionConditionError(
@@ -292,10 +277,24 @@ def _follow(field):
     return related
 
 
-def _names_column(field, name):
-    """True when ``name`` is the attname, not the relation name."""
-    attname = getattr(field, 'attname', None)
-    return bool(attname) and name == attname and name != field.name
+def _collection_field(model, path, error):
+    """Last field on ``path`` and the links that reach the row holding it."""
+    current = model
+    hops = []
+    field = None
+    for index, name in enumerate(path):
+        try:
+            field = current._meta.get_field(name)
+        except Exception as exc:
+            raise error from exc
+        if index == len(path) - 1:
+            break
+        try:
+            current = _follow(field)
+        except PermissionConditionError as exc:
+            raise error from exc
+        hops.append(field)
+    return field, hops
 
 
 def _contains_expr(node, model, qn):
@@ -304,24 +303,10 @@ def _contains_expr(node, model, qn):
         raise PermissionConditionError(
             'This condition cannot be rendered in SQL.'
         )
-    current = model
-    hops = []
-    field = None
-    for index, name in enumerate(left.path):
-        try:
-            field = current._meta.get_field(name)
-        except Exception as exc:
-            raise PermissionConditionError(
-                'This condition cannot be rendered in SQL.'
-            ) from exc
-        if index != len(left.path) - 1:
-            try:
-                current = _follow(field)
-            except PermissionConditionError as exc:
-                raise PermissionConditionError(
-                    'This condition cannot be rendered in SQL.'
-                ) from exc
-            hops.append(field)
+    field, hops = _collection_field(
+        model, left.path,
+        PermissionConditionError('This condition cannot be rendered in SQL.'),
+    )
     member_sql, member_params = _member_sql(node.right, model, qn)
     if getattr(field, 'many_to_many', False) and not isinstance(field, ManyToManyRel):
         return _m2m_contains(field, hops, member_sql, member_params, qn)
@@ -480,18 +465,19 @@ def _fk_for_column(model, column):
     )
 
 
-def _m2m_contains(field, hops, member_sql, member_params, qn):
+def _m2m_contains(field, hops, member_sql, member_params, qn,
+                  probe='cndm', pk_name='cndpk'):
     forward, here_col, there_col = _m2m_columns(field)
     through = forward.remote_field.through
     here_fk = _fk_for_column(through, here_col)
     far_fk = _fk_for_column(through, there_col)
-    probe = qn('cndm')
+    probe = qn(probe)
     through_sql = '%s AS %s' % (qn(through._meta.db_table), probe)
     owner, frm, where = _chain(hops, qn)
     link = '%s.%s = %s.%s' % (
         probe, qn(here_fk.column), owner, qn(here_fk.target_field.column),
     )
-    far_join, far = _far_membership(far_fk, probe, member_sql, qn, 'cndpk')
+    far_join, far = _far_membership(far_fk, probe, member_sql, qn, pk_name)
     if hops:
         sql = 'EXISTS (SELECT 1 FROM %s JOIN %s ON %s%s WHERE %s AND %s)' % (
             frm, through_sql, link, far_join, where, far,
@@ -522,9 +508,9 @@ def _relation_fk(model, path):
             return None
         last = index == len(path) - 1
         if last:
-            if _names_column(field, name):
+            if _names_attname(field, name):
                 return None
-            if not (_forward_link(field) or _reverse_link(field)):
+            if not (_forward_fk(field) or _reverse_one_to_one(field)):
                 return None
             return field, tuple(prefix)
         try:
@@ -552,10 +538,10 @@ def _identity_comparison(node, model, qn):
     if resolved is None:
         return None
     fk, hops = resolved
-    if _forward_link(fk) and _fk_stores_pk(fk):
+    if _forward_fk(fk) and _fk_stores_pk(fk):
         return None
     params = (member_pk(right.value),)
-    if _reverse_link(fk):
+    if _reverse_one_to_one(fk):
         owner, frm, where = _chain(hops + (fk,), qn)
         related = fk.related_model
         sql = '((SELECT %s.%s FROM %s WHERE %s) = %%s)' % (

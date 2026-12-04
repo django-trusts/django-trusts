@@ -17,6 +17,7 @@ This module does not choose which content row a ``via=`` carrier reads.
 """
 
 import copy
+from collections import namedtuple
 from datetime import datetime
 from decimal import Decimal
 
@@ -26,20 +27,15 @@ from django.db.models.expressions import Expression
 from django.db.models.lookups import Lookup
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import ModelIdentity
-from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, walk
+from trusts.inspect.snapshot import (
+    _Symbol, _export_scope, _json_const, _with_hint,
+)
+from trusts.plan.grammar import (
+    ORDERED_KINDS, REACHABLE_KIND, REACHABLE_NAME, Tree, has_contains,
+)
+from trusts.plan.identity import ModelIdentity
 
 
-class _Marked(object):
-    """One placeholder plus the lockfile label the exporter expects."""
-
-    __slots__ = ('value', 'const_hint', 'bind', 'runtime')
-
-    def __init__(self, value, const_hint=None, bind=None, runtime=None):
-        self.value = value
-        self.const_hint = const_hint
-        self.bind = bind
-        self.runtime = runtime
 
 
 class Operand(object):
@@ -93,120 +89,6 @@ class Expr(object):
         self.op = op
 
 
-_COMPARE = {
-    'eq': '=',
-    'lt': '<',
-    'le': '<=',
-    'gt': '>',
-    'ge': '>=',
-}
-
-
-def _unwrap(value):
-    if isinstance(value, _Marked):
-        return value.value
-    return value
-
-
-def _runtime_param(param, connection):
-    """Value sent to the database. Export keeps the original constant."""
-    if isinstance(param, _Marked) and param.runtime is not None:
-        value = param.runtime
-    else:
-        value = _unwrap(param)
-    if connection.vendor == 'sqlite' and isinstance(value, Decimal):
-        # SQLite stores a decimal column as a real. ``str(Decimal('2.50'))``
-        # is ``2.50``, which is not equal to that real; ``2.5`` is.
-        text = format(value, 'f')
-        if '.' in text:
-            text = text.rstrip('0').rstrip('.')
-        return text or '0'
-    return value
-
-
-def _prepare_const(operand, field, connection):
-    """Adapt a ``%s`` constant to the column it is compared with."""
-    if (
-        field is None or connection is None or operand.literal_none
-        or operand.value_sql not in ('%s', 'CAST(%s AS DATETIME(6))')
-        or len(operand.value_params) != 1
-    ):
-        return operand
-    marked = operand.value_params[0]
-    if isinstance(marked, _Marked) and marked.runtime is not None:
-        raw = marked.runtime
-    else:
-        raw = _unwrap(marked)
-    try:
-        prepared = field.get_db_prep_value(raw, connection)
-    except Exception:
-        prepared = raw
-    if isinstance(prepared, memoryview):
-        prepared = prepared.tobytes()
-    sql = '%s'
-    if connection.vendor == 'mysql' and isinstance(raw, datetime):
-        sql = 'CAST(%s AS DATETIME(6))'
-    if isinstance(marked, _Marked):
-        stored = _Marked(
-            marked.value, const_hint=marked.const_hint, bind=marked.bind,
-            runtime=prepared,
-        )
-    else:
-        stored = _Marked(raw, runtime=prepared)
-    return Operand(
-        sql, (stored,), operand.reached_sql, operand.reached_params,
-        False, field, operand.export_hint,
-    )
-
-
-def _mark_const(operand, hint):
-    if (
-        operand.value_sql == '%s'
-        and len(operand.value_params) == 1
-        and not isinstance(operand.value_params[0], _Marked)
-    ):
-        operand.value_params = (
-            _Marked(_unwrap(operand.value_params[0]), const_hint=hint),
-        )
-    operand.export_hint = hint
-    return operand
-
-
-def _tag_const(operand, hint):
-    if (
-        not hint
-        or operand.export_hint
-        or operand.value_sql not in ('%s', 'CAST(%s AS DATETIME(6))')
-        or len(operand.value_params) != 1
-    ):
-        return operand
-    param = operand.value_params[0]
-    if isinstance(param, _Marked):
-        if param.const_hint or param.bind:
-            return operand
-        param = _Marked(
-            param.value, const_hint=hint, runtime=param.runtime,
-        )
-    else:
-        param = _Marked(param, const_hint=hint)
-    return Operand(
-        operand.value_sql, (param,),
-        operand.reached_sql, operand.reached_params,
-        operand.literal_none, operand.output_field, operand.export_hint,
-    )
-
-
-def _align(left, right, connection):
-    field = left.output_field or right.output_field
-    left = _prepare_const(left, field, connection)
-    right = _prepare_const(right, field, connection)
-    if left.export_hint and not right.export_hint:
-        right = _tag_const(right, left.export_hint)
-    elif right.export_hint and not left.export_hint:
-        left = _tag_const(left, right.export_hint)
-    return left, right
-
-
 def pk_operand(operand):
     """The related row's pk, or ``operand`` when its value already is one."""
     if not operand.identity_sql:
@@ -218,109 +100,9 @@ def pk_operand(operand):
     )
 
 
-def _as_related_pk(field_side, other):
-    """Compare a non-PK ``to_field`` relation by the related primary key.
-
-    ``== None`` keeps the stored column. An attname has no identity SQL.
-    A constant instance is the related pk, so the value becomes the
-    joined target's pk.
-    """
-    if not field_side.identity_sql or field_side.identity_field is None:
-        return field_side
-    if not other.instance_pk:
-        return field_side
-    return pk_operand(field_side)
-
-
-def _match_relation_targets(left, right):
-    """Use related pks when two relations store different ``to_field``s.
-
-    The same ``to_field`` stays a stored-column compare. That is the same
-    row, and callers already depend on that SQL. Different targets are
-    not the same value: a username can equal another row's pk.
-    """
-    left_key = left.target_key
-    right_key = right.target_key
-    if (
-        not left_key or not right_key
-        or left_key[0] != right_key[0]
-        or left_key[1] == right_key[1]
-    ):
-        return left, right
-    return pk_operand(left), pk_operand(right)
-
-
-def _reached_text(sql):
-    """Reachability SQL. ``None`` is a row no join can miss."""
-    if sql is None:
-        return '(1=1)'
-    return sql
-
-
-def _grouped(expr, parent):
-    """Parenthesize ``expr`` only when ``parent`` would bind it wrong.
-
-    Comparison and ``IS NULL`` outrank ``NOT``, ``AND``, and ``OR``.
-    ``AND`` outranks ``OR``. ``NOT`` outranks both. The same operator
-    needs no extra pair. ``CASE`` and ``EXISTS`` are atoms.
-    """
-    op = expr.op
-    if parent == 'and' and op == 'or':
-        return '(%s)' % expr.sql
-    if parent == 'or' and op == 'and':
-        return '(%s)' % expr.sql
-    if parent == 'not' and op in ('and', 'or'):
-        return '(%s)' % expr.sql
-    return expr.sql
-
-
-def _and_expr(left, right):
-    return Expr(
-        '%s AND %s' % (_grouped(left, 'and'), _grouped(right, 'and')),
-        left.params + right.params,
-        'and',
-    )
-
-
-def _or_expr(left, right):
-    return Expr(
-        '%s OR %s' % (_grouped(left, 'or'), _grouped(right, 'or')),
-        left.params + right.params,
-        'or',
-    )
-
-
-def _not_expr(inner):
-    return Expr('NOT %s' % _grouped(inner, 'not'), inner.params, 'not')
-
-
 def embed_and(expr):
     """``expr`` beside an ``AND``. An ``OR`` root keeps one pair."""
     return _grouped(expr, 'and')
-
-
-def _as_expr(value):
-    """An ``Expr``, or a finished atom such as ``EXISTS``."""
-    if isinstance(value, Expr):
-        return value
-    return Expr(value, (), None)
-
-
-def _null_test(field):
-    """``IS NULL`` for a stored column, guarded when the row may be missing.
-
-    ``reached_sql is None`` means the row is already in the query, so the
-    predicate is the column. A real guard stays in ``CASE``: ``ELSE NULL``
-    is Unknown when that join missed.
-    """
-    if field.reached_sql is None:
-        return Expr('%s IS NULL' % field.value_sql, field.value_params, 'cmp')
-    return Expr(
-        'CASE WHEN %s THEN %s IS NULL ELSE NULL END' % (
-            field.reached_sql, field.value_sql,
-        ),
-        field.reached_params + field.value_params,
-    )
 
 
 def compare(kind, left, right, connection=None):
@@ -352,68 +134,124 @@ def compare(kind, left, right, connection=None):
     )
 
 
-def _permission_app_label(perm):
-    """Content-type label, or '' for an unsaved render sentinel."""
-    if not getattr(perm, 'content_type_id', None):
-        if getattr(getattr(perm, '_state', None), 'adding', False):
-            return ''
-        return None
-    try:
-        content_type = perm.content_type
-    except ObjectDoesNotExist:
-        return None
-    label = getattr(content_type, 'app_label', None)
-    if isinstance(label, str):
-        return label
-    return None
+_SQL_KINDS = frozenset(('eq', 'ne')) | ORDERED_KINDS
 
 
-def lower(node, scope):
-    """Lower ``node`` to three-valued SQL. The caller demands true."""
+# Callbacks are ``fn(node, ops)``. ``hop`` is None for a row or an along
+# walk. A via hop passes the error raised when an ``or`` arm is missing;
+# that same value drops a None side of ``and``, keeps ``not`` of None as
+# None, skips an ``or`` that does not mention the user when ``force`` is
+# false, and gives the children ``force=True``. The record is not mutated.
+_Sql = namedtuple('_Sql', (
+    'boolean', 'contains', 'reachable', 'compare', 'leaf',
+    'force', 'hop',
+), defaults=(False, None))
+
+
+def emit_sql(node, ops):
+    if not isinstance(node, Tree):
+        return ops.leaf(node, ops)
     kind = node.kind
     if kind == 'and':
-        return _and_expr(lower(node.left, scope), lower(node.right, scope))
+        left = emit_sql(node.left, ops)
+        right = emit_sql(node.right, ops)
+        if ops.hop is not None:
+            if left is None:
+                return right
+            if right is None:
+                return left
+        return _and_expr(_as_expr(left), _as_expr(right))
     if kind == 'or':
-        return _or_expr(lower(node.left, scope), lower(node.right, scope))
-    if kind == 'not':
-        return _not_expr(lower(node.item, scope))
-    if kind == 'bare':
-        operand = scope.operand(node.item)
-        field = operand.output_field
         if (
-            field is not None
-            and field.get_internal_type() == 'BooleanField'
+            ops.hop is not None
+            and not ops.force
+            and not _mentions(node, 'user')
         ):
-            prepared = True
-            if scope.connection is not None:
-                try:
-                    prepared = field.get_db_prep_value(True, scope.connection)
-                except Exception:
-                    prepared = True
-            return Expr(
-                operand.value_sql + ' = %s',
-                operand.value_params + (
-                    _Marked(prepared, const_hint=operand.export_hint or 'literal'),
-                ),
-                'cmp',
-            )
+            return None
+        child = ops._replace(force=True) if ops.hop is not None else ops
+        left = emit_sql(node.left, child)
+        right = emit_sql(node.right, child)
+        if ops.hop is not None and (left is None or right is None):
+            raise ops.hop
+        return _or_expr(_as_expr(left), _as_expr(right))
+    if kind == 'not':
+        value = emit_sql(node.item, ops)
+        if value is None and ops.hop is not None:
+            return None
+        return _not_expr(_as_expr(value))
+    if kind == 'bare':
+        return ops.boolean(node, ops)
+    if kind == 'contains':
+        return ops.contains(node, ops)
     if kind == REACHABLE_KIND:
-        operand = scope.reachable_operand(node.item)
-        return Expr(
-            _reached_text(operand.reached_sql), operand.reached_params,
+        return ops.reachable(node, ops)
+    if kind in _SQL_KINDS:
+        return ops.compare(node, ops)
+    return ops.leaf(node, ops)
+
+
+def row_sql(node, scope):
+    return emit_sql(node, _Sql(
+        boolean=scope.boolean,
+        contains=scope.leaf,
+        reachable=scope.reachable,
+        compare=scope.compare,
+        leaf=scope.leaf,
+    ))
+
+
+def emit_q(node, bindings, contains, leaf, compare=None, scalar=None,
+           reverse=False):
+    compare = leaf if compare is None else compare
+    is_scalar = True if scalar is None else scalar(node)
+    contained = has_contains(node)
+    if (
+        isinstance(node, Tree)
+        and node.kind == 'not'
+        and not (is_scalar and not contained)
+    ):
+        return leaf(node)
+    if is_scalar and not contained:
+        bound = bindings() if callable(bindings) else bindings
+        return permission_q(node, bound)
+    if not isinstance(node, Tree):
+        return leaf(node)
+    kind = node.kind
+    if kind == 'and':
+        left = emit_q(
+            node.left, bindings, contains, leaf, compare, scalar, reverse,
         )
-    if kind == 'ne' or kind in _COMPARE:
-        return compare(
-            kind, scope.operand(node.left), scope.operand(node.right),
-            scope.connection,
+        right = emit_q(
+            node.right, bindings, contains, leaf, compare, scalar, reverse,
         )
+        if reverse and (left is None or right is None):
+            return None
+        return left & right
+    if kind == 'or':
+        left = emit_q(
+            node.left, bindings, contains, leaf, compare, scalar, reverse,
+        )
+        right = emit_q(
+            node.right, bindings, contains, leaf, compare, scalar, reverse,
+        )
+        if reverse:
+            if left is None:
+                return right
+            if right is None:
+                return left
+        return left | right
+    if kind == 'contains':
+        return contains(node)
+    if kind in _SQL_KINDS:
+        return compare(node)
+    return leaf(node)
+
+
+def object_leaf(node):
     raise PermissionConditionError(
-        'Cannot lower condition node %r to SQL.' % (node,)
+        'Permission condition did not produce a comparison, '
+        '%s(), .contains(), or boolean field.' % REACHABLE_NAME
     )
-
-
-def has_contains(node):
-    return any(item.kind == 'contains' for item in walk(node))
 
 
 def prepare_value(value):
@@ -429,72 +267,6 @@ def now_sql(connection):
     if vendor == 'mysql':
         return 'CURRENT_TIMESTAMP(6)'
     return "STRFTIME('%%Y-%%m-%%d %%H:%%M:%%f', 'NOW')"
-
-
-def _const_operand(value, connection):
-    runtime = prepare_value(value)
-    sql = '%s'
-    if (
-        connection is not None
-        and connection.vendor == 'mysql'
-        and isinstance(runtime, datetime)
-    ):
-        sql = 'CAST(%s AS DATETIME(6))'
-    if isinstance(value, ModelIdentity):
-        param = _Marked(value, runtime=runtime)
-    else:
-        param = runtime
-    return Operand(
-        sql, (param,), None, (), runtime is None,
-        instance_pk=isinstance(value, ModelIdentity),
-    )
-
-
-def _forward_fk(field):
-    """A concrete foreign key or one-to-one, including ``to_field``."""
-    return bool(
-        getattr(field, 'concrete', False)
-        and (
-            getattr(field, 'many_to_one', False)
-            or getattr(field, 'one_to_one', False)
-        )
-    )
-
-
-def _reverse_one_to_one(field):
-    return bool(
-        getattr(field, 'one_to_one', False)
-        and not getattr(field, 'concrete', False)
-    )
-
-
-def _value_column(field):
-    return bool(
-        getattr(field, 'concrete', False)
-        and not getattr(field, 'many_to_many', False)
-        and not _forward_fk(field)
-    )
-
-
-def _reject_path(field, name):
-    raise PermissionConditionError(
-        'Cannot push condition path %r down to SQL.' % (name,)
-    )
-
-
-def _names_attname(field, name):
-    """True when ``name`` is the column attname, not the relation name."""
-    attname = getattr(field, 'attname', None)
-    return bool(attname) and name == attname and name != field.name
-
-
-def _lookup_field(model, name):
-    try:
-        return model._meta.get_field(name)
-    except Exception as exc:
-        raise PermissionConditionError(
-            'Cannot push condition path %r down to SQL.' % (name,)
-        ) from exc
 
 
 def concrete_owner_hops(model, field):
@@ -612,103 +384,8 @@ def relation_hops(model, path, *, register=False):
     return hops
 
 
-def _join_cond(kind, field, left, right, qn):
-    if kind == 'fk':
-        return '%s.%s = %s.%s' % (
-            right, qn(field.target_field.column),
-            left, qn(field.column),
-        )
-    forward = field.field
-    return '%s.%s = %s.%s' % (
-        right, qn(forward.column),
-        left, qn(forward.target_field.column),
-    )
-
-
-def _related(kind, field):
-    if kind == 'fk':
-        return field.remote_field.model
-    return field.related_model
-
-
-def _same_join_field(join_field, field):
-    if join_field is field:
-        return True
-    return (
-        getattr(join_field, 'model', None) is getattr(field, 'model', None)
-        and getattr(join_field, 'column', None) == getattr(field, 'column', None)
-        and getattr(join_field, 'name', None) == getattr(field, 'name', None)
-    )
-
-
-def _plain_join(query, parent, kind, field):
-    """The one plain join of ``field`` from ``parent``, or None.
-
-    A filtered relation is a different row. Two plain joins of the same
-    field are ambiguous, so neither is reused.
-    """
-    if query is None or not parent:
-        return None
-    target = field if kind == 'fk' else getattr(field, 'field', None)
-    if target is None:
-        return None
-    alias_map = getattr(query, 'alias_map', None)
-    if not isinstance(alias_map, dict):
-        return None
-    found = None
-    for alias, join in alias_map.items():
-        if getattr(join, 'parent_alias', None) != parent:
-            continue
-        if getattr(join, 'filtered_relation', None) is not None:
-            continue
-        if not _same_join_field(getattr(join, 'join_field', None), target):
-            continue
-        if found is not None:
-            return None
-        found = (alias, join)
-    return found
-
-
-def _referenced_prefix(query, raw_alias, hops):
-    """Referenced joins already on ``query`` for a prefix of ``hops``.
-
-    ``alias_map`` also holds joins Django will trim because nothing in
-    the query cites them. Only a join with a positive refcount is in
-    the final FROM clause. Reading an unreferenced alias names a table
-    the query then drops. The returned prefix is the longest run of
-    cited joins. An inner join has already dropped a missing row. A
-    left join keeps the outer row, so its primary key says whether the
-    hop was reached.
-    """
-    alias = raw_alias
-    nullable = False
-    taken = 0
-    last_model = None
-    refs = getattr(query, 'alias_refcount', None)
-    if not isinstance(refs, dict):
-        return None
-    for kind, field in hops:
-        found = _plain_join(query, alias, kind, field)
-        if found is None:
-            break
-        next_alias, join = found
-        if refs.get(next_alias, 0) <= 0:
-            break
-        alias = next_alias
-        taken += 1
-        last_model = _related(kind, field)
-        if (
-            getattr(join, 'join_type', None) != 'INNER JOIN'
-            or getattr(join, 'nullable', False)
-        ):
-            nullable = True
-    if taken == 0:
-        return None
-    return alias, nullable, taken, last_model
-
-
 def correlated(model, hops, leaf_column, source, qn, *, reachable,
-               query=None, raw_alias=None):
+               query=None, raw_alias=None, alias_at=None):
     """Scalar value or ``EXISTS`` from ``source``.
 
     ``source`` is ``('alias', sql)`` or ``('pk', pk, model)``. A join that
@@ -741,7 +418,7 @@ def correlated(model, hops, leaf_column, source, qn, *, reachable,
         parts = []
         where = None
         for index, (kind, field) in enumerate(hops):
-            dest = qn('h%d' % index)
+            dest = qn(('h%d' % index) if alias_at is None else alias_at(index))
             related = _related(kind, field)
             cond = _join_cond(kind, field, prev, dest, qn)
             table = qn(related._meta.db_table)
@@ -769,7 +446,7 @@ def correlated(model, hops, leaf_column, source, qn, *, reachable,
     parts = ['%s AS %s' % (table, src)]
     prev = src
     for index, (kind, field) in enumerate(hops):
-        dest = qn('h%d' % index)
+        dest = qn(('h%d' % index) if alias_at is None else alias_at(index))
         related = _related(kind, field)
         cond = _join_cond(kind, field, prev, dest, qn)
         parts.append(
@@ -788,7 +465,8 @@ def correlated(model, hops, leaf_column, source, qn, *, reachable,
     return '(%s)' % body, (pk,)
 
 
-def field_operand(model, path, source, qn, query=None, raw_alias=None):
+def field_operand(model, path, source, qn, query=None, raw_alias=None,
+                  alias_at=None):
     """Value of ``path`` and whether its owning row was joined."""
     if not path:
         if source[0] == 'alias':
@@ -805,11 +483,11 @@ def field_operand(model, path, source, qn, query=None, raw_alias=None):
     hops, leaf = split_value_path(model, path)
     value_sql, value_params = correlated(
         model, hops, leaf.column, source, qn, reachable=False,
-        query=query, raw_alias=raw_alias,
+        query=query, raw_alias=raw_alias, alias_at=alias_at,
     )
     reached_sql, reached_params = correlated(
         model, hops, leaf.column, source, qn, reachable=True,
-        query=query, raw_alias=raw_alias,
+        query=query, raw_alias=raw_alias, alias_at=alias_at,
     )
     identity_sql = None
     identity_params = ()
@@ -821,6 +499,7 @@ def field_operand(model, path, source, qn, query=None, raw_alias=None):
         identity_sql, identity_params = correlated(
             model, tuple(hops) + (('fk', leaf),), identity_field.column,
             source, qn, reachable=False, query=query, raw_alias=raw_alias,
+            alias_at=alias_at,
         )
     return Operand(
         value_sql, value_params, reached_sql, reached_params, False, leaf,
@@ -888,6 +567,45 @@ class Scope(object):
         self.alias_sql = alias_sql
         self.query = query
         self.raw_alias = raw_alias
+
+    def boolean(self, node, ops=None):
+        operand = self.operand(node.item)
+        field = operand.output_field
+        if (
+            field is not None
+            and field.get_internal_type() == 'BooleanField'
+        ):
+            prepared = True
+            if self.connection is not None:
+                try:
+                    prepared = field.get_db_prep_value(True, self.connection)
+                except Exception:
+                    prepared = True
+            return Expr(
+                operand.value_sql + ' = %s',
+                operand.value_params + (
+                    _Marked(prepared, const_hint=operand.export_hint or 'literal'),
+                ),
+                'cmp',
+            )
+        return self.leaf(node)
+
+    def reachable(self, node, ops=None):
+        operand = self.reachable_operand(node.item)
+        return Expr(
+            _reached_text(operand.reached_sql), operand.reached_params,
+        )
+
+    def compare(self, node, ops=None):
+        return compare(
+            node.kind, self.operand(node.left), self.operand(node.right),
+            self.connection,
+        )
+
+    def leaf(self, node, ops=None):
+        raise PermissionConditionError(
+            'Cannot lower condition node %r to SQL.' % (node,)
+        )
 
     def operand(self, node):
         if node.kind == 'const':
@@ -1089,6 +807,483 @@ class Scope(object):
         )
 
 
+class PermissionLookup(Lookup):
+    """The three-valued expression itself. True is the only permitted result.
+
+    Django would otherwise compare the expression to ``True``. On SQLite
+    that adds a placeholder the lockfile renderer cannot name, and it is
+    the same permitted result as the expression alone.
+    """
+
+    def __init__(self, predicate):
+        self.predicate = predicate
+        super().__init__(predicate, True)
+
+    def as_sql(self, compiler, connection):
+        return self.predicate.as_sql(compiler, connection)
+
+    def get_source_expressions(self):
+        return [self.predicate]
+
+    lookup_name = 'exact'
+
+
+class PermissionPredicate(Expression):
+    """One condition as a conditional expression. True is the only permitted result."""
+
+    def __init__(self, node, bindings):
+        super().__init__(output_field=BooleanField())
+        self.node = node
+        self.bindings = bindings
+
+    def __eq__(self, other):
+        if not isinstance(other, PermissionPredicate):
+            return NotImplemented
+        return self.identity == other.identity
+
+    def __hash__(self):
+        return hash(self.identity)
+
+    def resolve_expression(
+        self, query=None, allow_joins=True, reuse=None,
+        summarize=False, for_save=False,
+    ):
+        return PermissionLookup(copy.copy(self))
+
+    def as_sql(self, compiler, connection):
+        qn = connection.ops.quote_name
+        raw = compiler.query.get_initial_alias()
+        alias = qn(raw)
+        expr = row_sql(self.node, Scope(
+            self.bindings, qn, connection, alias,
+            query=compiler.query, raw_alias=raw,
+        ))
+        sql = embed_and(expr)
+        if _exporting():
+            return sql, tuple(_export_param(param) for param in expr.params)
+        return sql, tuple(
+            _runtime_param(param, connection) for param in expr.params
+        )
+
+    def get_source_expressions(self):
+        return []
+
+    def set_source_expressions(self, exprs):
+        if exprs:
+            raise TypeError('PermissionPredicate has no source expressions.')
+
+    @property
+    def identity(self):
+        return (PermissionPredicate, _tree_key(self.node), _binding_key(self.bindings))
+
+    conditional = True
+
+
+def permission_q(node, bindings):
+    return Q(PermissionPredicate(node, bindings))
+class _Marked(object):
+    """One placeholder plus the lockfile label the exporter expects."""
+
+    __slots__ = ('value', 'const_hint', 'bind', 'runtime')
+
+    def __init__(self, value, const_hint=None, bind=None, runtime=None):
+        self.value = value
+        self.const_hint = const_hint
+        self.bind = bind
+        self.runtime = runtime
+
+
+_COMPARE = {
+    'eq': '=',
+    'lt': '<',
+    'le': '<=',
+    'gt': '>',
+    'ge': '>=',
+}
+
+
+def _unwrap(value):
+    if isinstance(value, _Marked):
+        return value.value
+    return value
+
+
+def _runtime_param(param, connection):
+    """Value sent to the database. Export keeps the original constant."""
+    if isinstance(param, _Marked) and param.runtime is not None:
+        value = param.runtime
+    else:
+        value = _unwrap(param)
+    if connection.vendor == 'sqlite' and isinstance(value, Decimal):
+        # SQLite stores a decimal column as a real. ``str(Decimal('2.50'))``
+        # is ``2.50``, which is not equal to that real; ``2.5`` is.
+        text = format(value, 'f')
+        if '.' in text:
+            text = text.rstrip('0').rstrip('.')
+        return text or '0'
+    return value
+
+
+def _prepare_const(operand, field, connection):
+    """Adapt a ``%s`` constant to the column it is compared with."""
+    if (
+        field is None or connection is None or operand.literal_none
+        or operand.value_sql not in ('%s', 'CAST(%s AS DATETIME(6))')
+        or len(operand.value_params) != 1
+    ):
+        return operand
+    marked = operand.value_params[0]
+    if isinstance(marked, _Marked) and marked.runtime is not None:
+        raw = marked.runtime
+    else:
+        raw = _unwrap(marked)
+    try:
+        prepared = field.get_db_prep_value(raw, connection)
+    except Exception:
+        prepared = raw
+    if isinstance(prepared, memoryview):
+        prepared = prepared.tobytes()
+    sql = '%s'
+    if connection.vendor == 'mysql' and isinstance(raw, datetime):
+        sql = 'CAST(%s AS DATETIME(6))'
+    if isinstance(marked, _Marked):
+        stored = _Marked(
+            marked.value, const_hint=marked.const_hint, bind=marked.bind,
+            runtime=prepared,
+        )
+    else:
+        stored = _Marked(raw, runtime=prepared)
+    return Operand(
+        sql, (stored,), operand.reached_sql, operand.reached_params,
+        False, field, operand.export_hint,
+    )
+
+
+def _mark_const(operand, hint):
+    if (
+        operand.value_sql == '%s'
+        and len(operand.value_params) == 1
+        and not isinstance(operand.value_params[0], _Marked)
+    ):
+        operand.value_params = (
+            _Marked(_unwrap(operand.value_params[0]), const_hint=hint),
+        )
+    operand.export_hint = hint
+    return operand
+
+
+def _tag_const(operand, hint):
+    if (
+        not hint
+        or operand.export_hint
+        or operand.value_sql not in ('%s', 'CAST(%s AS DATETIME(6))')
+        or len(operand.value_params) != 1
+    ):
+        return operand
+    param = operand.value_params[0]
+    if isinstance(param, _Marked):
+        if param.const_hint or param.bind:
+            return operand
+        param = _Marked(
+            param.value, const_hint=hint, runtime=param.runtime,
+        )
+    else:
+        param = _Marked(param, const_hint=hint)
+    return Operand(
+        operand.value_sql, (param,),
+        operand.reached_sql, operand.reached_params,
+        operand.literal_none, operand.output_field, operand.export_hint,
+    )
+
+
+def _align(left, right, connection):
+    field = left.output_field or right.output_field
+    left = _prepare_const(left, field, connection)
+    right = _prepare_const(right, field, connection)
+    if left.export_hint and not right.export_hint:
+        right = _tag_const(right, left.export_hint)
+    elif right.export_hint and not left.export_hint:
+        left = _tag_const(left, right.export_hint)
+    return left, right
+
+
+def _as_related_pk(field_side, other):
+    """Compare a non-PK ``to_field`` relation by the related primary key.
+
+    ``== None`` keeps the stored column. An attname has no identity SQL.
+    A constant instance is the related pk, so the value becomes the
+    joined target's pk.
+    """
+    if not field_side.identity_sql or field_side.identity_field is None:
+        return field_side
+    if not other.instance_pk:
+        return field_side
+    return pk_operand(field_side)
+
+
+def _match_relation_targets(left, right):
+    """Use related pks when two relations store different ``to_field``s.
+
+    The same ``to_field`` stays a stored-column compare. That is the same
+    row, and callers already depend on that SQL. Different targets are
+    not the same value: a username can equal another row's pk.
+    """
+    left_key = left.target_key
+    right_key = right.target_key
+    if (
+        not left_key or not right_key
+        or left_key[0] != right_key[0]
+        or left_key[1] == right_key[1]
+    ):
+        return left, right
+    return pk_operand(left), pk_operand(right)
+
+
+def _reached_text(sql):
+    """Reachability SQL. ``None`` is a row no join can miss."""
+    if sql is None:
+        return '(1=1)'
+    return sql
+
+
+def _grouped(expr, parent):
+    """Parenthesize ``expr`` only when ``parent`` would bind it wrong.
+
+    Comparison and ``IS NULL`` outrank ``NOT``, ``AND``, and ``OR``.
+    ``AND`` outranks ``OR``. ``NOT`` outranks both. The same operator
+    needs no extra pair. ``CASE`` and ``EXISTS`` are atoms.
+    """
+    op = expr.op
+    if parent == 'and' and op == 'or':
+        return '(%s)' % expr.sql
+    if parent == 'or' and op == 'and':
+        return '(%s)' % expr.sql
+    if parent == 'not' and op in ('and', 'or'):
+        return '(%s)' % expr.sql
+    return expr.sql
+
+
+def _and_expr(left, right):
+    return Expr(
+        '%s AND %s' % (_grouped(left, 'and'), _grouped(right, 'and')),
+        left.params + right.params,
+        'and',
+    )
+
+
+def _or_expr(left, right):
+    return Expr(
+        '%s OR %s' % (_grouped(left, 'or'), _grouped(right, 'or')),
+        left.params + right.params,
+        'or',
+    )
+
+
+def _not_expr(inner):
+    return Expr('NOT %s' % _grouped(inner, 'not'), inner.params, 'not')
+
+
+def _as_expr(value):
+    """An ``Expr``, or a finished atom such as ``EXISTS``."""
+    if isinstance(value, Expr):
+        return value
+    return Expr(value, (), None)
+
+
+def _null_test(field):
+    """``IS NULL`` for a stored column, guarded when the row may be missing.
+
+    ``reached_sql is None`` means the row is already in the query, so the
+    predicate is the column. A real guard stays in ``CASE``: ``ELSE NULL``
+    is Unknown when that join missed.
+    """
+    if field.reached_sql is None:
+        return Expr('%s IS NULL' % field.value_sql, field.value_params, 'cmp')
+    return Expr(
+        'CASE WHEN %s THEN %s IS NULL ELSE NULL END' % (
+            field.reached_sql, field.value_sql,
+        ),
+        field.reached_params + field.value_params,
+    )
+
+
+def _permission_app_label(perm):
+    """Content-type label, or '' for an unsaved render sentinel."""
+    if not getattr(perm, 'content_type_id', None):
+        if getattr(getattr(perm, '_state', None), 'adding', False):
+            return ''
+        return None
+    try:
+        content_type = perm.content_type
+    except ObjectDoesNotExist:
+        return None
+    label = getattr(content_type, 'app_label', None)
+    if isinstance(label, str):
+        return label
+    return None
+
+
+def _const_operand(value, connection):
+    runtime = prepare_value(value)
+    sql = '%s'
+    if (
+        connection is not None
+        and connection.vendor == 'mysql'
+        and isinstance(runtime, datetime)
+    ):
+        sql = 'CAST(%s AS DATETIME(6))'
+    if isinstance(value, ModelIdentity):
+        param = _Marked(value, runtime=runtime)
+    else:
+        param = runtime
+    return Operand(
+        sql, (param,), None, (), runtime is None,
+        instance_pk=isinstance(value, ModelIdentity),
+    )
+
+
+def _forward_fk(field):
+    """A concrete foreign key or one-to-one, including ``to_field``."""
+    return bool(
+        getattr(field, 'concrete', False)
+        and (
+            getattr(field, 'many_to_one', False)
+            or getattr(field, 'one_to_one', False)
+        )
+    )
+
+
+def _reverse_one_to_one(field):
+    return bool(
+        getattr(field, 'one_to_one', False)
+        and not getattr(field, 'concrete', False)
+    )
+
+
+def _value_column(field):
+    return bool(
+        getattr(field, 'concrete', False)
+        and not getattr(field, 'many_to_many', False)
+        and not _forward_fk(field)
+    )
+
+
+def _reject_path(field, name):
+    raise PermissionConditionError(
+        'Cannot push condition path %r down to SQL.' % (name,)
+    )
+
+
+def _names_attname(field, name):
+    """True when ``name`` is the column attname, not the relation name."""
+    attname = getattr(field, 'attname', None)
+    return bool(attname) and name == attname and name != field.name
+
+
+def _lookup_field(model, name):
+    try:
+        return model._meta.get_field(name)
+    except Exception as exc:
+        raise PermissionConditionError(
+            'Cannot push condition path %r down to SQL.' % (name,)
+        ) from exc
+
+
+def _join_cond(kind, field, left, right, qn):
+    if kind == 'fk':
+        return '%s.%s = %s.%s' % (
+            right, qn(field.target_field.column),
+            left, qn(field.column),
+        )
+    forward = field.field
+    return '%s.%s = %s.%s' % (
+        right, qn(forward.column),
+        left, qn(forward.target_field.column),
+    )
+
+
+def _related(kind, field):
+    if kind == 'fk':
+        return field.remote_field.model
+    return field.related_model
+
+
+def _same_join_field(join_field, field):
+    if join_field is field:
+        return True
+    return (
+        getattr(join_field, 'model', None) is getattr(field, 'model', None)
+        and getattr(join_field, 'column', None) == getattr(field, 'column', None)
+        and getattr(join_field, 'name', None) == getattr(field, 'name', None)
+    )
+
+
+def _plain_join(query, parent, kind, field):
+    """The one plain join of ``field`` from ``parent``, or None.
+
+    A filtered relation is a different row. Two plain joins of the same
+    field are ambiguous, so neither is reused.
+    """
+    if query is None or not parent:
+        return None
+    target = field if kind == 'fk' else getattr(field, 'field', None)
+    if target is None:
+        return None
+    alias_map = getattr(query, 'alias_map', None)
+    if not isinstance(alias_map, dict):
+        return None
+    found = None
+    for alias, join in alias_map.items():
+        if getattr(join, 'parent_alias', None) != parent:
+            continue
+        if getattr(join, 'filtered_relation', None) is not None:
+            continue
+        if not _same_join_field(getattr(join, 'join_field', None), target):
+            continue
+        if found is not None:
+            return None
+        found = (alias, join)
+    return found
+
+
+def _referenced_prefix(query, raw_alias, hops):
+    """Referenced joins already on ``query`` for a prefix of ``hops``.
+
+    ``alias_map`` also holds joins Django will trim because nothing in
+    the query cites them. Only a join with a positive refcount is in
+    the final FROM clause. Reading an unreferenced alias names a table
+    the query then drops. The returned prefix is the longest run of
+    cited joins. An inner join has already dropped a missing row. A
+    left join keeps the outer row, so its primary key says whether the
+    hop was reached.
+    """
+    alias = raw_alias
+    nullable = False
+    taken = 0
+    last_model = None
+    refs = getattr(query, 'alias_refcount', None)
+    if not isinstance(refs, dict):
+        return None
+    for kind, field in hops:
+        found = _plain_join(query, alias, kind, field)
+        if found is None:
+            break
+        next_alias, join = found
+        if refs.get(next_alias, 0) <= 0:
+            break
+        alias = next_alias
+        taken += 1
+        last_model = _related(kind, field)
+        if (
+            getattr(join, 'join_type', None) != 'INNER JOIN'
+            or getattr(join, 'nullable', False)
+        ):
+            nullable = True
+    if taken == 0:
+        return None
+    return alias, nullable, taken, last_model
+
+
 def _freeze(value):
     if isinstance(value, tuple):
         return tuple(_freeze(item) for item in value)
@@ -1124,8 +1319,19 @@ def _binding_key(bindings):
     return tuple(frozen)
 
 
+def _mentions(node, root):
+    if not isinstance(node, Tree):
+        return False
+    if node.kind == 'field':
+        return node.root == root
+    if node.kind in ('and', 'or', 'eq', 'ne', 'contains'):
+        return _mentions(node.left, root) or _mentions(node.right, root)
+    if node.kind in ('not', 'bare', REACHABLE_KIND):
+        return _mentions(node.item, root)
+    return False
+
+
 def _export_param(param):
-    from trusts.inspect.snapshot import _Symbol, _json_const, _with_hint
     if not isinstance(param, _Marked):
         return _Symbol(_with_hint(
             {'const': _json_const(param)}, 'literal',
@@ -1138,81 +1344,4 @@ def _export_param(param):
 
 
 def _exporting():
-    from trusts.inspect.snapshot import _export_scope
     return _export_scope.get() is not None
-
-
-class PermissionLookup(Lookup):
-    """The three-valued expression itself. True is the only permitted result.
-
-    Django would otherwise compare the expression to ``True``. On SQLite
-    that adds a placeholder the lockfile renderer cannot name, and it is
-    the same permitted result as the expression alone.
-    """
-
-    lookup_name = 'exact'
-
-    def __init__(self, predicate):
-        self.predicate = predicate
-        super().__init__(predicate, True)
-
-    def as_sql(self, compiler, connection):
-        return self.predicate.as_sql(compiler, connection)
-
-    def get_source_expressions(self):
-        return [self.predicate]
-
-
-class PermissionPredicate(Expression):
-    """One condition as a conditional expression. True is the only permitted result."""
-
-    conditional = True
-
-    def __init__(self, node, bindings):
-        super().__init__(output_field=BooleanField())
-        self.node = node
-        self.bindings = bindings
-
-    def resolve_expression(
-        self, query=None, allow_joins=True, reuse=None,
-        summarize=False, for_save=False,
-    ):
-        return PermissionLookup(copy.copy(self))
-
-    def as_sql(self, compiler, connection):
-        qn = connection.ops.quote_name
-        raw = compiler.query.get_initial_alias()
-        alias = qn(raw)
-        expr = lower(self.node, Scope(
-            self.bindings, qn, connection, alias,
-            query=compiler.query, raw_alias=raw,
-        ))
-        sql = embed_and(expr)
-        if _exporting():
-            return sql, tuple(_export_param(param) for param in expr.params)
-        return sql, tuple(
-            _runtime_param(param, connection) for param in expr.params
-        )
-
-    def get_source_expressions(self):
-        return []
-
-    def set_source_expressions(self, exprs):
-        if exprs:
-            raise TypeError('PermissionPredicate has no source expressions.')
-
-    @property
-    def identity(self):
-        return (PermissionPredicate, _tree_key(self.node), _binding_key(self.bindings))
-
-    def __eq__(self, other):
-        if not isinstance(other, PermissionPredicate):
-            return NotImplemented
-        return self.identity == other.identity
-
-    def __hash__(self):
-        return hash(self.identity)
-
-
-def permission_q(node, bindings):
-    return Q(PermissionPredicate(node, bindings))

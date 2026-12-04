@@ -17,7 +17,7 @@ from trusts.backends import TrustModelBackendMixin
 from trusts.models import PermittedQuerySet, PermittedUsersMixin
 from trusts.plan.grammar import Tree
 from trusts.plan.trivalent import field_operand, permission_q, reachable_operand
-from trusts.plan.via import _user_expr
+from trusts.plan.via import _user_operand
 
 
 class _Backend(TrustModelBackendMixin, ModelBackend):
@@ -112,7 +112,10 @@ class InheritedColumnTests(TransactionTestCase):
         reached = reachable_operand(
             Piece, ('pname',), ('alias', quoted('p')), quoted,
         )
-        via_sql, _via_field = _user_expr(Piece, ('pname',), 'mti', quoted)
+        via_sql = _user_operand(
+            Tree('field', root='user', path=('pname',)),
+            Piece, None, None, [], 'mti', quoted,
+        )
         for label, sql in (
             ('direct', direct.value_sql),
             ('reverse', through_child.value_sql),

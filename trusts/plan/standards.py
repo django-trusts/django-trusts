@@ -18,14 +18,15 @@ from django.db.models import BooleanField, F, Q
 from django.db.models.expressions import RawSQL
 
 from trusts.plan.conditions import (
+    _visit,
     capture_expression,
     require_boolean_field,
     validate_expression,
 )
 from trusts.plan.grammar import (
-    REACHABLE_KIND, ORDERED_KINDS, Tree, contains_call, unsupported,
+    ORDERED_KINDS, Tree, contains_call, unsupported,
 )
-from trusts.plan.trivalent import permission_q, has_contains, identity_lookup
+from trusts.plan.trivalent import emit_q, identity_lookup
 from trusts.plan.writers import (
     contains_q,
     member_pk,
@@ -33,13 +34,6 @@ from trusts.plan.writers import (
 )
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 
-# ``skip_<name>`` must not reuse a check parameter. ``skip_is_active``
-# is absent: it is the keyword for the ``is_active`` condition.
-_RESERVED = frozenset({
-    'user', 'user_obj', 'permission', 'perm', 'permext', 'content', 'obj',
-    'extra_q', 'conditions', 'queryset', 'handles', 'kind', 'candidates',
-    'plan', 'permission_model', 'skipped', 'skip_flags',
-})
 
 UserCondition = namedtuple('UserCondition', 'name expr on')
 
@@ -147,18 +141,6 @@ def walk_user_lambda(expr):
     return capture_expression(expr, ('user',))
 
 
-def _require_user_boolean(model, node, name):
-    """The terminal of a bare user field must be a concrete boolean."""
-    if node.kind != 'field' or node.root != 'user' or not node.path:
-        raise PermissionConditionError(
-            'User condition %r needs a boolean field on %s.'
-            % (name, model._meta.label)
-        )
-    require_boolean_field(
-        model, node.path, 'principal', name=name,
-    )
-
-
 def validate_user_rule(model, expr, name):
     """Check user rule ``name`` against ``model``.
 
@@ -166,27 +148,7 @@ def validate_user_rule(model, expr, name):
     through a relation. Comparisons and ``.contains()`` use the shared
     expression checker. ``model`` is the principal model.
     """
-    if expr.kind in ('and', 'or'):
-        validate_user_rule(model, expr.left, name)
-        validate_user_rule(model, expr.right, name)
-        return
-    if expr.kind == 'not':
-        validate_user_rule(model, expr.item, name)
-        return
-    if expr.kind == 'bare':
-        _require_user_boolean(model, expr.item, name)
-        return
-    if expr.kind == REACHABLE_KIND:
-        validate_expression(expr, model, model)
-        return
-    if expr.kind in ORDERED_KINDS:
-        raise unsupported('Ordered comparison', 'a user condition')
-    if expr.kind in ('eq', 'ne', 'contains'):
-        if contains_call(expr):
-            raise unsupported('An SQL function', 'a user condition')
-        validate_expression(expr, model, model)
-        return
-    raise unsupported(expr.kind, 'a user condition')
+    _visit(expr, _UserRule(model, name))
 
 
 def concrete_rule(expr, name, user_model):
@@ -196,58 +158,8 @@ def concrete_rule(expr, name, user_model):
     return walked
 
 
-def _prefixed(path, field_path):
-    """Lookup for a user field. ``path`` is the sponsor prefix, or empty."""
-    parts = tuple(field_path)
-    name = '__'.join(parts) if parts else 'pk'
-    if path:
-        return '%s__%s' % (path, name)
-    return name
-
-
-def _user_bindings(path, scope):
-    prefix = tuple(part for part in (path or '').split('__') if part)
-    return {'user': ('alias', scope, prefix)}
-
-
-def _compile(path, expr, scope, user_model):
-    if not has_contains(expr):
-        return permission_q(expr, _user_bindings(path, scope))
-    if expr.kind == 'and':
-        return (
-            _compile(path, expr.left, scope, user_model)
-            & _compile(path, expr.right, scope, user_model)
-        )
-    if expr.kind == 'or':
-        return (
-            _compile(path, expr.left, scope, user_model)
-            | _compile(path, expr.right, scope, user_model)
-        )
-    if expr.kind == 'contains':
-        return _compile_user_contains(path, expr, user_model)
-    raise unsupported(expr.kind, 'a user condition')
-
-
-def _compile_user_contains(path, node, user_model):
-    lookup = pk_membership_lookup(
-        user_model, node.left.path, _prefixed(path, node.left.path),
-    )
-    member = node.right
-    if member.kind == 'const':
-        value = member_pk(member.value)
-        if value is None:
-            return Q(pk__in=())
-        return contains_q(lookup, value)
-    member_lookup = identity_lookup(
-        user_model, member.path, _prefixed(path, member.path),
-    )
-    return contains_q(lookup, F(member_lookup))
-
-
 class SkipFlag(RawSQL):
     """One ``skip_<name>`` placeholder. Callers change ``value`` only."""
-
-    conditional = True
 
     def __init__(self, name, value):
         self.name = name
@@ -258,6 +170,8 @@ class SkipFlag(RawSQL):
     def __repr__(self):
         return 'SkipFlag(%s=%s)' % (self.name, self.value)
 
+    conditional = True
+
 
 def bind_skip_flags(fragment, values):
     """Copy a registration-time fragment and set its skip parameters."""
@@ -266,21 +180,6 @@ def bind_skip_flags(fragment, values):
     cloned = copy.deepcopy(fragment)
     _write_flags(cloned, values or {})
     return cloned
-
-
-def _write_flags(node, values):
-    if isinstance(node, SkipFlag):
-        node.value = bool(values.get(node.name, False))
-        node.params = (node.value,)
-        return
-    for child in getattr(node, 'children', ()) or ():
-        _write_flags(child, values)
-
-
-def _stored(conditions):
-    if conditions is None:
-        return BUILTIN_USER_CONDITIONS
-    return tuple(conditions)
 
 
 def compile_user_rules(model, path, conditions, *, role, values, scope=None):
@@ -311,3 +210,111 @@ def compile_override_q(model, path, slot, values):
         return None
     flag = SkipFlag(slot.name, (values or {}).get(slot.name, False))
     return ~Q(flag) & _compile(path, slot.expr, model, model)
+# ``skip_<name>`` must not reuse a check parameter. ``skip_is_active``
+# is absent: it is the keyword for the ``is_active`` condition.
+_RESERVED = frozenset({
+    'user', 'user_obj', 'permission', 'perm', 'permext', 'content', 'obj',
+    'extra_q', 'conditions', 'queryset', 'handles', 'kind', 'candidates',
+    'plan', 'permission_model', 'skipped', 'skip_flags',
+})
+
+
+def _require_user_boolean(model, node, name):
+    """The terminal of a bare user field must be a concrete boolean."""
+    if node.kind != 'field' or node.root != 'user' or not node.path:
+        raise PermissionConditionError(
+            'User condition %r needs a boolean field on %s.'
+            % (name, model._meta.label)
+        )
+    require_boolean_field(
+        model, node.path, 'principal', name=name,
+    )
+
+
+class _UserRule(object):
+    """User-rule checks. Comparisons reuse the expression checker."""
+
+    def __init__(self, model, name):
+        self.model = model
+        self.name = name
+
+    def boolean(self, node):
+        _require_user_boolean(self.model, node.item, self.name)
+
+    def reachable(self, node):
+        validate_expression(node, self.model, self.model)
+
+    def compare(self, node):
+        if node.kind in ORDERED_KINDS:
+            raise unsupported('Ordered comparison', 'a user condition')
+        if contains_call(node):
+            raise unsupported('An SQL function', 'a user condition')
+        validate_expression(node, self.model, self.model)
+
+    def contains(self, node):
+        if contains_call(node):
+            raise unsupported('An SQL function', 'a user condition')
+        validate_expression(node, self.model, self.model)
+
+    def leaf(self, node):
+        kind = getattr(node, 'kind', None)
+        raise unsupported(kind if kind is not None else node, 'a user condition')
+
+
+def _prefixed(path, field_path):
+    """Lookup for a user field. ``path`` is the sponsor prefix, or empty."""
+    parts = tuple(field_path)
+    name = '__'.join(parts) if parts else 'pk'
+    if path:
+        return '%s__%s' % (path, name)
+    return name
+
+
+def _user_bindings(path, scope):
+    prefix = tuple(part for part in (path or '').split('__') if part)
+    return {'user': ('alias', scope, prefix)}
+
+
+def _user_leaf(node):
+    kind = getattr(node, 'kind', None)
+    raise unsupported(kind if kind is not None else node, 'a user condition')
+
+
+def _compile(path, expr, scope, user_model):
+    return emit_q(
+        expr,
+        lambda: _user_bindings(path, scope),
+        lambda node: _compile_user_contains(path, node, user_model),
+        _user_leaf,
+    )
+
+
+def _compile_user_contains(path, node, user_model):
+    lookup = pk_membership_lookup(
+        user_model, node.left.path, _prefixed(path, node.left.path),
+    )
+    member = node.right
+    if member.kind == 'const':
+        value = member_pk(member.value)
+        if value is None:
+            return Q(pk__in=())
+        return contains_q(lookup, value)
+    member_lookup = identity_lookup(
+        user_model, member.path, _prefixed(path, member.path),
+    )
+    return contains_q(lookup, F(member_lookup))
+
+
+def _write_flags(node, values):
+    if isinstance(node, SkipFlag):
+        node.value = bool(values.get(node.name, False))
+        node.params = (node.value,)
+        return
+    for child in getattr(node, 'children', ()) or ():
+        _write_flags(child, values)
+
+
+def _stored(conditions):
+    if conditions is None:
+        return BUILTIN_USER_CONDITIONS
+    return tuple(conditions)

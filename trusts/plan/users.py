@@ -26,9 +26,15 @@ from trusts.utils import parse_perm_code
 from trusts.plan.contents import _as_q
 from trusts.plan.relations import _bound_permission_identity, bind_checked_user
 from trusts.plan.grammar import Tree
-from trusts.plan.trivalent import permission_q, has_contains, identity_lookup
+from trusts.plan.trivalent import emit_q, identity_lookup
 
 
+
+
+def assert_persisted_principal(model):
+    """Require the reverse-user boolean columns this check compiles."""
+    for name in ('is_anonymous', 'is_authenticated', 'is_active'):
+        _principal_presence(model, name)
 def _reverse_checked(plan, exists, user_model, permission, content, values,
                      permission_model):
     """Closed user fragment, override, and eligibility for a reverse row."""
@@ -123,7 +129,16 @@ def _named_filter_q(named_filters, content, code, singular, user_model):
     if stored is None:
         return None
     _model, expr = stored
-    return _condition_outcome(expr, content, singular, user_model)
+    return emit_q(
+        expr,
+        lambda: _reverse_bindings(content, singular, user_model),
+        lambda node: _contains_outcome(
+            node, content, singular, user_model,
+        ),
+        _reverse_leaf,
+        scalar=_reverse_scalar,
+        reverse=True,
+    )
 
 
 def _reverse_bindings(content, singular, user_model):
@@ -134,41 +149,15 @@ def _reverse_bindings(content, singular, user_model):
     }
 
 
-def _condition_outcome(expr, content, singular, user_model):
-    if isinstance(expr, Tree) and not has_contains(expr):
-        return permission_q(
-            expr, _reverse_bindings(content, singular, user_model),
-        )
-    if isinstance(expr, Tree) and expr.kind == 'and':
-        return _combine_and(
-            _condition_outcome(expr.left, content, singular, user_model),
-            _condition_outcome(expr.right, content, singular, user_model),
-        )
-    if isinstance(expr, Tree) and expr.kind == 'or':
-        return _combine_or(
-            _condition_outcome(expr.left, content, singular, user_model),
-            _condition_outcome(expr.right, content, singular, user_model),
-        )
-    if isinstance(expr, Tree) and expr.kind == 'contains':
-        return _contains_outcome(expr, content, singular, user_model)
+def _reverse_scalar(node):
+    return isinstance(node, Tree)
+
+
+def _reverse_leaf(node):
     raise TrustsConfigurationError(
         'Reverse permission query cannot compile permission condition %r.'
-        % (expr,)
+        % (node,)
     )
-
-
-def _combine_and(left, right):
-    if left is None or right is None:
-        return None
-    return left & right
-
-
-def _combine_or(left, right):
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return left | right
 
 
 def _contains_outcome(expr, content, singular, user_model):
@@ -295,12 +284,6 @@ def _concrete_field(model, name):
     if not getattr(field, 'concrete', False) or getattr(field, 'many_to_many', False):
         return None
     return field
-
-
-def assert_persisted_principal(model):
-    """Require the reverse-user boolean columns this check compiles."""
-    for name in ('is_anonymous', 'is_authenticated', 'is_active'):
-        _principal_presence(model, name)
 
 
 def _principal_presence(model, name):

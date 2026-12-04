@@ -5,7 +5,7 @@ from django.db.models import F, Model, Q, Subquery
 
 from trusts.errors import PermissionConditionError
 from trusts.plan.grammar import Tree, unsupported, walk
-from trusts.plan.trivalent import permission_q
+from trusts.plan.trivalent import emit_q
 from trusts.plan.hops import lookup_text, require_instance
 from trusts.plan.writers import (
     column_q,
@@ -14,19 +14,6 @@ from trusts.plan.writers import (
     pk_membership_lookup,
 )
 
-__all__ = [
-    'bind_terminal',
-    'compile_predicate',
-    'permission_terminal_is_auth_permission',
-    'content_type_identity',
-    'bind_record_qs',
-]
-
-_BINDING_FIELDS = {
-    'user': 'user_field',
-    'content': 'content_field',
-    'permission': 'permission_field',
-}
 
 
 def bind_terminal(value, role):
@@ -37,7 +24,16 @@ def bind_terminal(value, role):
 
 
 def compile_predicate(node, record, *, permission=None):
-    return _PredicateCompiler(record, permission).compile(node)
+    if node is None:
+        return None
+    return emit_q(
+        node,
+        lambda: {'row': ('alias', record.root, ())},
+        lambda item: _predicate_contains(item, record, permission),
+        _predicate_leaf,
+        compare=lambda item: _predicate_compare(item, record, permission),
+        scalar=_predicate_scalar,
+    )
 
 
 def permission_terminal_is_auth_permission(permission_model):
@@ -76,6 +72,19 @@ def bind_record_qs(record, correlation=None, *, content_identity=None, **binding
             **bindings,
         ),
     )
+__all__ = [
+    'bind_terminal',
+    'compile_predicate',
+    'permission_terminal_is_auth_permission',
+    'content_type_identity',
+    'bind_record_qs',
+]
+
+_BINDING_FIELDS = {
+    'user': 'user_field',
+    'content': 'content_field',
+    'permission': 'permission_field',
+}
 
 
 def _is_lookup_expression(value):
@@ -83,94 +92,84 @@ def _is_lookup_expression(value):
     return hasattr(value, 'resolve_expression') and not isinstance(value, Model)
 
 
-class _PredicateCompiler(object):
-    """Compile one stored predicate node. The node dispatches; Q stays here."""
-
-    def __init__(self, record, permission):
-        self.record = record
-        self.permission = permission
-
-    def _scalar(self, node):
-        for item in walk(node):
-            if item.kind == 'contains':
-                return False
-            if item.kind in ('eq', 'ne', 'contains') and (
-                item.check_partner() is not None
-            ):
-                return False
-        return True
-
-    def compile(self, node):
-        if node is None:
-            return None
-        if not isinstance(node, Tree):
-            raise unsupported('This condition', 'a relation condition')
-        if self._scalar(node):
-            return permission_q(node, {
-                'row': ('alias', self.record.root, ()),
-            })
-        if node.kind == 'and':
-            return self.compile(node.left) & self.compile(node.right)
-        if node.kind == 'or':
-            return self.compile(node.left) | self.compile(node.right)
-        if node.kind == 'eq':
-            return self._eq(node)
-        if node.kind == 'ne':
-            return self._ne(node)
-        if node.kind == 'contains':
-            return self._contains(node)
-        raise unsupported(node.kind, 'a relation condition')
-
-    def _eq(self, node):
-        partner = node.check_partner()
-        if partner is None:
-            raise unsupported('This condition', 'a relation condition')
-        return self._bind_check(partner.path)
-
-    def _ne(self, node):
-        column = node.check_partner()
-        if (
-            column is None
-            or column.kind != 'field'
-            or not column.path
+def _predicate_scalar(node):
+    for item in walk(node):
+        if item.kind == 'contains':
+            return False
+        if item.kind in ('eq', 'ne', 'contains') and (
+            item.check_partner() is not None
         ):
-            raise unsupported('This condition', 'a relation condition')
-        if self.permission is None:
-            raise PermissionConditionError(
-                'Delegated check-permission condition needs the requested '
-                'permission binding.'
-            )
-        return column_q(
-            lookup_text(column.path),
-            bind_terminal(self.permission, 'permission'),
-        )
+            return False
+    return isinstance(node, Tree)
 
-    def _contains(self, node):
-        if node.check_partner() is not None:
-            return self._bind_check(node.left.path)
-        if node.right.kind == 'const':
-            value = member_pk(node.right.value)
-            if value is None:
-                return Q(pk__in=())
-            lookup = lookup_text(node.left.path)
-            return contains_q(
-                pk_membership_lookup(self.record.root, node.left.path, lookup),
-                value,
-            )
+
+def _predicate_compare(node, record, permission):
+    if node.kind == 'ne':
+        return _predicate_ne(node, record, permission)
+    if node.kind == 'eq':
+        return _predicate_eq(node, permission)
+    return _predicate_leaf(node)
+
+
+def _predicate_leaf(node):
+    if not isinstance(node, Tree):
+        raise unsupported('This condition', 'a relation condition')
+    raise unsupported(node.kind, 'a relation condition')
+
+
+def _predicate_eq(node, permission):
+    partner = node.check_partner()
+    if partner is None:
+        raise unsupported('This condition', 'a relation condition')
+    return _bind_check(partner.path, permission)
+
+
+def _predicate_ne(node, record, permission):
+    column = node.check_partner()
+    if (
+        column is None
+        or column.kind != 'field'
+        or not column.path
+    ):
+        raise unsupported('This condition', 'a relation condition')
+    if permission is None:
+        raise PermissionConditionError(
+            'Delegated check-permission condition needs the requested '
+            'permission binding.'
+        )
+    return column_q(
+        lookup_text(column.path),
+        bind_terminal(permission, 'permission'),
+    )
+
+
+def _predicate_contains(node, record, permission):
+    if node.check_partner() is not None:
+        return _bind_check(node.left.path, permission)
+    if node.right.kind == 'const':
+        value = member_pk(node.right.value)
+        if value is None:
+            return Q(pk__in=())
+        lookup = lookup_text(node.left.path)
         return contains_q(
-            lookup_text(node.left.path),
-            F(self.record.permission_field),
+            pk_membership_lookup(record.root, node.left.path, lookup),
+            value,
         )
+    return contains_q(
+        lookup_text(node.left.path),
+        F(record.permission_field),
+    )
 
-    def _bind_check(self, path):
-        if self.permission is None:
-            raise PermissionConditionError(
-                'Delegated check-permission condition needs the requested '
-                'permission binding.'
-            )
-        return Q(**{
-            lookup_text(path): bind_terminal(self.permission, 'permission'),
-        })
+
+def _bind_check(path, permission):
+    if permission is None:
+        raise PermissionConditionError(
+            'Delegated check-permission condition needs the requested '
+            'permission binding.'
+        )
+    return Q(**{
+        lookup_text(path): bind_terminal(permission, 'permission'),
+    })
 
 
 def _stored_permission(record, value):

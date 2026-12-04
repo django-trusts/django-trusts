@@ -13,16 +13,69 @@ from django.db.models import Exists, F, Model, Q, Value
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import (
-    ModelIdentity,
-    resolve_field_path,
-)
-from trusts.plan.grammar import REACHABLE_NAME, Tree
+from trusts.plan.conditions import resolve_field_path
+from trusts.plan.grammar import Tree
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.trivalent import (
-    _permission_app_label, permission_q, has_contains, identity_lookup,
+    _permission_app_label, emit_q, identity_lookup, object_leaf,
 )
 
 
+
+
+def contains_q(lookup, member):
+    """One membership lookup. ``member`` is a value or an ``F`` expression."""
+    return Q(**{lookup: member})
+
+
+def pk_membership_lookup(model, path, lookup):
+    """``lookup`` that matches the related row's primary key.
+
+    A foreign key, one-to-one, or many-to-many that stores a non-PK
+    ``to_field`` would compare that stored value to the member pk.
+    ``__pk`` joins the target and compares its primary key. A relation
+    that already stores the pk is left unchanged.
+    """
+    if not path:
+        return lookup
+    try:
+        field = _terminal_field(model, path)
+    except Exception:
+        return lookup
+    if field is None or _far_stores_pk(field):
+        return lookup
+    return '%s__pk' % lookup
+
+
+def column_q(lookup, value):
+    """One column against a loaded value. NULL does not match."""
+    value = member_pk(value)
+    if value is None:
+        return Q(pk__in=())
+    return Q(**{'%s__isnull' % lookup: False}) & ~Q(**{lookup: value})
+
+
+def member_pk(value):
+    """A saved instance or ``ModelIdentity`` as its pk. Other values pass."""
+    if isinstance(value, (Model, ModelIdentity)):
+        return value.pk
+    return value
+
+
+def compile_to_q(node, model, user, perm, user_model=None):
+    """Compile an expression tree to a Django ``Q`` for ``model`` rows.
+
+    Scalar predicates are one three-valued expression. ``.contains()``
+    stays a membership lookup and is combined only at ``&`` / ``|``.
+    """
+    return emit_q(
+        node,
+        lambda: _filter_bindings(model, user, perm, user_model),
+        lambda item: _compile_contains(
+            item, model, user, perm, user_model,
+        ),
+        object_leaf,
+    )
 class _BoundMember(Value):
     """Membership value the lockfile render can label.
 
@@ -46,11 +99,6 @@ def _member_bind(node):
     if node.path == ('codename',):
         return 'permission.codename'
     return None
-
-
-def contains_q(lookup, member):
-    """One membership lookup. ``member`` is a value or an ``F`` expression."""
-    return Q(**{lookup: member})
 
 
 def _terminal_field(model, path):
@@ -92,25 +140,6 @@ def _far_stores_pk(field):
         ):
             return bool(getattr(candidate.target_field, 'primary_key', False))
     return True
-
-
-def pk_membership_lookup(model, path, lookup):
-    """``lookup`` that matches the related row's primary key.
-
-    A foreign key, one-to-one, or many-to-many that stores a non-PK
-    ``to_field`` would compare that stored value to the member pk.
-    ``__pk`` joins the target and compares its primary key. A relation
-    that already stores the pk is left unchanged.
-    """
-    if not path:
-        return lookup
-    try:
-        field = _terminal_field(model, path)
-    except Exception:
-        return lookup
-    if field is None or _far_stores_pk(field):
-        return lookup
-    return '%s__pk' % lookup
 
 
 def _node(node, *kinds):
@@ -195,21 +224,6 @@ def _permission_attr(perm, path):
     )
 
 
-def column_q(lookup, value):
-    """One column against a loaded value. NULL does not match."""
-    value = member_pk(value)
-    if value is None:
-        return Q(pk__in=())
-    return Q(**{'%s__isnull' % lookup: False}) & ~Q(**{lookup: value})
-
-
-def member_pk(value):
-    """A saved instance or ``ModelIdentity`` as its pk. Other values pass."""
-    if isinstance(value, (Model, ModelIdentity)):
-        return value.pk
-    return value
-
-
 def _bound_value(node, user, perm, user_model):
     """User, permission, or constant value. Object fields stay in the queryset."""
     if _node(node, 'const'):
@@ -287,29 +301,3 @@ def _filter_bindings(model, user, perm, user_model):
         bindings['user'] = ('pk', host, user.pk)
     bindings['permission'] = ('permission', perm)
     return bindings
-
-
-def compile_to_q(node, model, user, perm, user_model=None):
-    """Compile an expression tree to a Django ``Q`` for ``model`` rows.
-
-    Scalar predicates are one three-valued expression. ``.contains()``
-    stays a membership lookup and is combined only at ``&`` / ``|``.
-    """
-    bindings = _filter_bindings(model, user, perm, user_model)
-    if not has_contains(node):
-        return permission_q(node, bindings)
-    if _node(node, 'and'):
-        return compile_to_q(
-            node.left, model, user, perm, user_model,
-        ) & compile_to_q(node.right, model, user, perm, user_model)
-    if _node(node, 'or'):
-        return compile_to_q(
-            node.left, model, user, perm, user_model,
-        ) | compile_to_q(node.right, model, user, perm, user_model)
-    if _node(node, 'contains'):
-        return _compile_contains(node, model, user, perm, user_model)
-    raise PermissionConditionError(
-        'Permission condition did not produce a comparison, '
-        '%s(), .contains(), or boolean field.' % REACHABLE_NAME
-    )
-

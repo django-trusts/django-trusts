@@ -87,7 +87,9 @@ from trusts.plan.grammar import (
     unsupported,
     walk,
 )
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.rewrites import CallInput
+from trusts.plan.trivalent import relation_hops, split_value_path
 from trusts.utils import parse_perm_code
 
 
@@ -121,93 +123,6 @@ def codename_lookup(model, app_label, codename):
     )
 
 
-def _node(node, *kinds):
-    return isinstance(node, Tree) and node.kind in kinds
-
-
-class ModelIdentity(object):
-    """Durable saved-instance constant: ``(app_label, model_name, pk)``.
-
-    Stored instead of a live model instance so later mutation or
-    ``refresh_from_db()`` cannot change the registered rules.
-    """
-
-    __slots__ = ('app_label', 'model_name', 'pk')
-
-    def __init__(self, app_label, model_name, pk):
-        self.app_label = app_label
-        self.model_name = model_name
-        self.pk = pk
-
-    def as_tuple(self):
-        return (self.app_label, self.model_name, self.pk)
-
-    def __eq__(self, other):
-        if isinstance(other, Model):
-            meta = other._meta.concrete_model._meta
-            return (
-                meta.app_label == self.app_label
-                and meta.model_name == self.model_name
-                and other.pk == self.pk
-            )
-        return NotImplemented
-
-    def __hash__(self):
-        return hash(self.as_tuple())
-
-    def __repr__(self):
-        return 'ModelIdentity(%r, %r, %r)' % (
-            self.app_label, self.model_name, self.pk,
-        )
-
-
-_SCALAR_CONSTANT_TYPES = (
-    type(None), bool, int, float, str, bytes,
-    Decimal, UUID, datetime, date, time, timedelta,
-)
-
-
-def _is_allowed_scalar(value):
-    return value is None or isinstance(value, _SCALAR_CONSTANT_TYPES)
-
-
-def _reject_forbidden_constant(value):
-    """Raise if ``value`` cannot be snapshotted into durable IR."""
-    if isinstance(value, Model):
-        state = getattr(value, '_state', None)
-        adding = getattr(state, 'adding', False)
-        if adding or value.pk is None:
-            raise PermissionConditionError(
-                'Unsaved model instances cannot be captured in a permission '
-                'condition; save the instance first so it has a primary key.'
-            )
-        return
-    if isinstance(value, QuerySet):
-        raise unsupported('A QuerySet constant', 'a named filter')
-    if isinstance(value, Manager):
-        raise unsupported('A Manager constant', 'a named filter')
-    if isinstance(value, (list, dict, set, tuple, frozenset)):
-        raise unsupported(
-            'A %s constant' % type(value).__name__, 'a named filter',
-        )
-    if isinstance(value, IOBase):
-        raise unsupported('A file or stream constant', 'a named filter')
-    if isinstance(value, HttpRequest):
-        raise unsupported('An HttpRequest constant', 'a named filter')
-    if isinstance(value, Promise):
-        raise unsupported('A lazy promise constant', 'a named filter')
-    if isinstance(value, SimpleLazyObject):
-        raise unsupported('A SimpleLazyObject constant', 'a named filter')
-    if isinstance(value, BaseDatabaseWrapper):
-        raise unsupported('A database connection constant', 'a named filter')
-    if callable(value) and not isinstance(value, type) and not isinstance(value, Model):
-        raise unsupported('A callable constant', 'a named filter')
-    if not _is_allowed_scalar(value) and not isinstance(value, (Model, ModelIdentity)):
-        raise unsupported(
-            'A %s constant' % type(value).__name__, 'a named filter',
-        )
-
-
 def normalize_constant(value):
     """Copy an allowed constant into durable IR, or reject it."""
     if isinstance(value, ModelIdentity):
@@ -217,9 +132,6 @@ def normalize_constant(value):
         meta = value._meta.concrete_model._meta
         return ModelIdentity(meta.app_label, meta.model_name, value.pk)
     return value
-
-
-_FUNCTIONS = (Now, Lower, Coalesce, Reachable)
 
 
 def capture_expression(builder, roots):
@@ -252,71 +164,6 @@ def normalize_expression(node, token=None):
             return node
         return lowered
     return node
-
-
-def _lower_value(value, token, *, inside=False):
-    """One builder-time operand as a field, constant, or call.
-
-    ``Value`` is accepted only inside a Trusts function. A bare string,
-    ``F``, or any other Django expression is rejected.
-    """
-    if isinstance(value, Symbol):
-        if token is None or symbol_token(value) is not token:
-            raise unsupported('A path from another builder')
-        path = symbol_path(value)
-        root = symbol_root(value)
-        # The permission root is the codename. User and object still need a field.
-        if not path and root != 'permission':
-            raise unsupported(
-                'A root without a field',
-                hint='Name a field, for example o.owner.',
-            )
-        return Tree('field', root=root, path=path)
-    if type(value) in _FUNCTIONS:
-        return _lower_function(value, token)
-    if inside and type(value) is Value:
-        return _lower_value(value.value, token, inside=True)
-    if hasattr(value, 'resolve_expression'):
-        raise PermissionConditionError(
-            'A %s constant is not supported in a named filter. '
-            'SQL functions in a condition must be Now, Lower, Coalesce, '
-            'and %s from trusts.functions.' % (
-                type(value).__name__, REACHABLE_NAME,
-            )
-        )
-    return Tree('const', value=normalize_constant(value))
-
-
-def _lower_function(expr, token):
-    if expr.extra or 'output_field' in expr.__dict__:
-        raise PermissionConditionError(
-            'Now, Lower, and Coalesce from trusts.functions do not take '
-            'template, function, output_field, or other keyword arguments.'
-        )
-    sources = expr.get_source_expressions()
-    if type(expr) is Now and sources:
-        raise PermissionConditionError(
-            'Now() from trusts.functions takes no arguments.'
-        )
-    # Django already rejects Lower() with other than one argument and
-    # Coalesce() with fewer than two, while the builder runs.
-    return Tree(
-        'call', value=type(expr).__name__.lower(),
-        item=tuple(
-            _lower_value(source, token, inside=True)
-            for source in sources
-        ),
-    )
-
-
-def _collection_terminal(field, last, collection):
-    """Forward many-to-many allowed as the last hop of ``.contains()``."""
-    return (
-        last
-        and collection
-        and field.many_to_many
-        and not getattr(field, 'auto_created', False)
-    )
 
 
 def resolve_field_path(model, path, ref_kind='object', *, collection=False):
@@ -383,6 +230,276 @@ def resolve_field_path(model, path, ref_kind='object', *, collection=False):
                 )
             current = related
     return '__'.join(path)
+
+
+def check_comparison_types(node, model, user_model):
+    left = _operand_spec(node.left, model, user_model)
+    right = _operand_spec(node.right, model, user_model)
+    ordered = node.kind in ORDERED_KINDS
+    if needs_expression(node) and 'null' in (left[0], right[0]):
+        raise PermissionConditionError(
+            'NULL does not grant in an ordered or function comparison. '
+            'Use Coalesce to supply a value.'
+        )
+    if _specs_compatible(left, right) and not (
+        ordered and not (_spec_is_ordered(left) and _spec_is_ordered(right))
+    ):
+        return
+    raise PermissionConditionError(
+        'Permission condition compares incompatible types (%s vs %s). '
+        'V1 does not coerce literals through Django field preparation; '
+        'CharField values are strings, relations compare to model '
+        'instances (not raw primary keys), and ordered comparison needs '
+        'ordered scalars. Now() matches a DateTimeField only.'
+        % (left[2], right[2])
+    )
+
+
+def require_boolean_field(model, path, ref_kind, *, where=None, name=None):
+    """One bare-boolean check for named filters, relations, and user rules."""
+    field = _terminal_field(model, path, ref_kind)
+    concrete = name is not None
+    ok = isinstance(field, BooleanField) and (
+        not concrete or getattr(field, 'concrete', False)
+    )
+    if ok:
+        return field
+    if name is not None:
+        raise PermissionConditionError(
+            'User condition %r needs %s.%s to be a concrete BooleanField.'
+            % (name, model._meta.label, '__'.join(path))
+        )
+    raise PermissionConditionError(
+        'A bare field in %s must be a boolean, not %s.%s.'
+        % (where, field.model._meta.label, field.name)
+    )
+
+
+def check_const_member(model, collection_path, value, ref_kind='condition'):
+    """A constant ``.contains()`` member must fit the related primary key."""
+    field = _terminal_field(
+        model, collection_path, ref_kind, collection=True,
+    )
+    if value is None:
+        return
+    _check_member_spec(_spec_from_const(value), field.remote_field.model)
+
+
+def require_lowerable_operand(node, model, user_model, *, reachable):
+    """Reject a field that ``register()`` would accept and SQL cannot lower.
+
+    Comparisons need a stored column or a forward foreign key.
+    ``Reachable`` needs a path that ends in a forward foreign key or a
+    reverse one-to-one: the last relation is the row the join must
+    reach. A root alone and a path that ends in a column are rejected
+    here. A permission field has no joined row, so ``Reachable`` on it
+    is rejected here. The lowering raises stay for a tree that skips
+    registration.
+    """
+    if not _node(node, 'field'):
+        if reachable:
+            raise PermissionConditionError(
+                '%s() needs a field path.' % REACHABLE_NAME
+            )
+        return
+    if node.root == 'permission':
+        if reachable:
+            raise PermissionConditionError(
+                '%s() does not apply to a permission field.' % REACHABLE_NAME
+            )
+        return
+    if reachable and not node.path:
+        raise PermissionConditionError(
+            '%s() needs a relation. A root alone is not a path.'
+            % REACHABLE_NAME
+        )
+    if node.root == 'object':
+        host = model
+    elif node.root == 'user':
+        if user_model is None or not node.path:
+            return
+        host = user_model
+    elif node.root == 'row':
+        host = model
+    else:
+        return
+    if not node.path:
+        return
+    if reachable:
+        relation_hops(host, node.path, register=True)
+    else:
+        split_value_path(host, node.path)
+
+
+def validate_expression(node, model, user_model=None):
+    """Resolve paths and require comparable operand types on ``Eq`` / ``Ne``.
+
+    Object paths are validated against ``model``; principal paths against
+    the entity model. Incompatible field/literal pairs (for example
+    ``CharField`` vs ``int``, or a ``ForeignKey`` vs a raw PK) raise
+    ``PermissionConditionError`` so Django lookup coercion cannot make
+    ``has_perm`` and ``.permitted()`` diverge.
+    """
+    if not is_predicate(node):
+        raise PermissionConditionError(
+            'Permission condition did not produce a comparison, '
+            '%s(), .contains(), or boolean field.' % REACHABLE_NAME
+        )
+    _validate_node(node, model, user_model)
+
+
+def condition_model_key(model):
+    meta = getattr(model, '_meta', None)
+    if meta is not None:
+        return meta.label
+    return model
+
+
+def condition_model_label(model):
+    meta = getattr(model, '_meta', None)
+    if meta is not None:
+        return meta.label
+    return repr(model)
+
+
+def parse_named_filter(builder, model, code, user_model):
+    """Return the checked tree for one named-filter builder.
+
+    The builder runs once. A later parse of the same builder, model,
+    code, and user model returns that tree. Constants are normalized
+    into durable values. When ``model`` has ``_meta``, field paths and
+    operand types are checked against that model and ``user_model``.
+    """
+    key = (builder, condition_model_key(model), condition_model_key(user_model), code)
+    expr = _PARSED_NAMED_FILTERS.get(key)
+    if expr is not None:
+        return expr
+    expr = capture_expression(
+        builder, ('user', 'permission', 'object'),
+    )
+    if getattr(model, '_meta', None) is not None:
+        validate_expression(expr, model, user_model)
+    _PARSED_NAMED_FILTERS[key] = expr
+    return expr
+
+
+def _node(node, *kinds):
+    return isinstance(node, Tree) and node.kind in kinds
+
+
+_SCALAR_CONSTANT_TYPES = (
+    type(None), bool, int, float, str, bytes,
+    Decimal, UUID, datetime, date, time, timedelta,
+)
+
+
+def _is_allowed_scalar(value):
+    return value is None or isinstance(value, _SCALAR_CONSTANT_TYPES)
+
+
+def _reject_forbidden_constant(value):
+    """Raise if ``value`` cannot be snapshotted into durable IR."""
+    if isinstance(value, Model):
+        state = getattr(value, '_state', None)
+        adding = getattr(state, 'adding', False)
+        if adding or value.pk is None:
+            raise PermissionConditionError(
+                'Unsaved model instances cannot be captured in a permission '
+                'condition; save the instance first so it has a primary key.'
+            )
+        return
+    if isinstance(value, QuerySet):
+        raise unsupported('A QuerySet constant', 'a named filter')
+    if isinstance(value, Manager):
+        raise unsupported('A Manager constant', 'a named filter')
+    if isinstance(value, (list, dict, set, tuple, frozenset)):
+        raise unsupported(
+            'A %s constant' % type(value).__name__, 'a named filter',
+        )
+    if isinstance(value, IOBase):
+        raise unsupported('A file or stream constant', 'a named filter')
+    if isinstance(value, HttpRequest):
+        raise unsupported('An HttpRequest constant', 'a named filter')
+    if isinstance(value, Promise):
+        raise unsupported('A lazy promise constant', 'a named filter')
+    if isinstance(value, SimpleLazyObject):
+        raise unsupported('A SimpleLazyObject constant', 'a named filter')
+    if isinstance(value, BaseDatabaseWrapper):
+        raise unsupported('A database connection constant', 'a named filter')
+    if callable(value) and not isinstance(value, type) and not isinstance(value, Model):
+        raise unsupported('A callable constant', 'a named filter')
+    if not _is_allowed_scalar(value) and not isinstance(value, (Model, ModelIdentity)):
+        raise unsupported(
+            'A %s constant' % type(value).__name__, 'a named filter',
+        )
+
+
+_FUNCTIONS = (Now, Lower, Coalesce, Reachable)
+
+
+def _lower_value(value, token, *, inside=False):
+    """One builder-time operand as a field, constant, or call.
+
+    ``Value`` is accepted only inside a Trusts function. A bare string,
+    ``F``, or any other Django expression is rejected.
+    """
+    if isinstance(value, Symbol):
+        if token is None or symbol_token(value) is not token:
+            raise unsupported('A path from another builder')
+        path = symbol_path(value)
+        root = symbol_root(value)
+        # The permission root is the codename. User and object still need a field.
+        if not path and root != 'permission':
+            raise unsupported(
+                'A root without a field',
+                hint='Name a field, for example o.owner.',
+            )
+        return Tree('field', root=root, path=path)
+    if type(value) in _FUNCTIONS:
+        return _lower_function(value, token)
+    if inside and type(value) is Value:
+        return _lower_value(value.value, token, inside=True)
+    if hasattr(value, 'resolve_expression'):
+        raise PermissionConditionError(
+            'A %s constant is not supported in a named filter. '
+            'SQL functions in a condition must be Now, Lower, Coalesce, '
+            'and %s from trusts.functions.' % (
+                type(value).__name__, REACHABLE_NAME,
+            )
+        )
+    return Tree('const', value=normalize_constant(value))
+
+
+def _lower_function(expr, token):
+    if expr.extra or 'output_field' in expr.__dict__:
+        raise PermissionConditionError(
+            'Now, Lower, and Coalesce from trusts.functions do not take '
+            'template, function, output_field, or other keyword arguments.'
+        )
+    sources = expr.get_source_expressions()
+    if type(expr) is Now and sources:
+        raise PermissionConditionError(
+            'Now() from trusts.functions takes no arguments.'
+        )
+    # Django already rejects Lower() with other than one argument and
+    # Coalesce() with fewer than two, while the builder runs.
+    return Tree(
+        'call', value=type(expr).__name__.lower(),
+        item=tuple(
+            _lower_value(source, token, inside=True)
+            for source in sources
+        ),
+    )
+
+
+def _collection_terminal(field, last, collection):
+    """Forward many-to-many allowed as the last hop of ``.contains()``."""
+    return (
+        last
+        and collection
+        and field.many_to_many
+        and not getattr(field, 'auto_created', False)
+    )
 
 
 def _terminal_field(model, path, ref_kind='object', *, collection=False):
@@ -617,29 +734,6 @@ def _coalesce_fields(node, model, user_model):
     return found
 
 
-def check_comparison_types(node, model, user_model):
-    left = _operand_spec(node.left, model, user_model)
-    right = _operand_spec(node.right, model, user_model)
-    ordered = node.kind in ORDERED_KINDS
-    if needs_expression(node) and 'null' in (left[0], right[0]):
-        raise PermissionConditionError(
-            'NULL does not grant in an ordered or function comparison. '
-            'Use Coalesce to supply a value.'
-        )
-    if _specs_compatible(left, right) and not (
-        ordered and not (_spec_is_ordered(left) and _spec_is_ordered(right))
-    ):
-        return
-    raise PermissionConditionError(
-        'Permission condition compares incompatible types (%s vs %s). '
-        'V1 does not coerce literals through Django field preparation; '
-        'CharField values are strings, relations compare to model '
-        'instances (not raw primary keys), and ordered comparison needs '
-        'ordered scalars. Now() matches a DateTimeField only.'
-        % (left[2], right[2])
-    )
-
-
 def _check_member_spec(spec, related):
     if spec[0] == 'null':
         return
@@ -678,36 +772,6 @@ def _validate_contains(node, model, user_model):
     _check_member_spec(_operand_spec(right, model, user_model), related)
 
 
-def require_boolean_field(model, path, ref_kind, *, where=None, name=None):
-    """One bare-boolean check for named filters, relations, and user rules."""
-    field = _terminal_field(model, path, ref_kind)
-    concrete = name is not None
-    ok = isinstance(field, BooleanField) and (
-        not concrete or getattr(field, 'concrete', False)
-    )
-    if ok:
-        return field
-    if name is not None:
-        raise PermissionConditionError(
-            'User condition %r needs %s.%s to be a concrete BooleanField.'
-            % (name, model._meta.label, '__'.join(path))
-        )
-    raise PermissionConditionError(
-        'A bare field in %s must be a boolean, not %s.%s.'
-        % (where, field.model._meta.label, field.name)
-    )
-
-
-def check_const_member(model, collection_path, value, ref_kind='condition'):
-    """A constant ``.contains()`` member must fit the related primary key."""
-    field = _terminal_field(
-        model, collection_path, ref_kind, collection=True,
-    )
-    if value is None:
-        return
-    _check_member_spec(_spec_from_const(value), field.remote_field.model)
-
-
 def _validate_bare(node, model, user_model):
     item = node.item
     if (
@@ -723,90 +787,43 @@ def _validate_bare(node, model, user_model):
     require_boolean_field(host, item.path, ref, where='a named filter')
 
 
-def require_lowerable_operand(node, model, user_model, *, reachable):
-    """Reject a field that ``register()`` would accept and SQL cannot lower.
-
-    Comparisons need a stored column or a forward foreign key.
-    ``Reachable`` needs a path that ends in a forward foreign key or a
-    reverse one-to-one: the last relation is the row the join must
-    reach. A root alone and a path that ends in a column are rejected
-    here. A permission field has no joined row, so ``Reachable`` on it
-    is rejected here. The lowering raises stay for a tree that skips
-    registration.
-    """
-    if not _node(node, 'field'):
-        if reachable:
-            raise PermissionConditionError(
-                '%s() needs a field path.' % REACHABLE_NAME
-            )
-        return
-    if node.root == 'permission':
-        if reachable:
-            raise PermissionConditionError(
-                '%s() does not apply to a permission field.' % REACHABLE_NAME
-            )
-        return
-    if reachable and not node.path:
-        raise PermissionConditionError(
-            '%s() needs a relation. A root alone is not a path.'
-            % REACHABLE_NAME
-        )
-    if node.root == 'object':
-        host = model
-    elif node.root == 'user':
-        if user_model is None or not node.path:
-            return
-        host = user_model
-    elif node.root == 'row':
-        host = model
-    else:
-        return
-    if not node.path:
-        return
-    from trusts.plan.trivalent import relation_hops, split_value_path
-    if reachable:
-        relation_hops(host, node.path, register=True)
-    else:
-        split_value_path(host, node.path)
+def _visit(node, root):
+    if not isinstance(node, Tree):
+        return root.leaf(node)
+    kind = node.kind
+    if kind in ('and', 'or'):
+        _visit(node.left, root)
+        _visit(node.right, root)
+        return None
+    if kind == 'not':
+        _visit(node.item, root)
+        return None
+    if kind == 'bare':
+        return root.boolean(node)
+    if kind == 'contains':
+        return root.contains(node)
+    if kind == REACHABLE_KIND:
+        return root.reachable(node)
+    if kind in ('eq', 'ne') or kind in ORDERED_KINDS:
+        return root.compare(node)
+    return root.leaf(node)
 
 
-def validate_expression(node, model, user_model=None):
-    """Resolve paths and require comparable operand types on ``Eq`` / ``Ne``.
+class _ExpressionCheck(object):
+    """Named-filter and user-expression paths and operand types."""
 
-    Object paths are validated against ``model``; principal paths against
-    the entity model. Incompatible field/literal pairs (for example
-    ``CharField`` vs ``int``, or a ``ForeignKey`` vs a raw PK) raise
-    ``PermissionConditionError`` so Django lookup coercion cannot make
-    ``has_perm`` and ``.permitted()`` diverge.
-    """
-    if not is_predicate(node):
-        raise PermissionConditionError(
-            'Permission condition did not produce a comparison, '
-            '%s(), .contains(), or boolean field.' % REACHABLE_NAME
-        )
-    _validate_node(node, model, user_model)
+    def __init__(self, model, user_model):
+        self.model = model
+        self.user_model = user_model
 
+    def boolean(self, node):
+        _validate_bare(node, self.model, self.user_model)
 
-def _validate_node(node, model, user_model):
-    if _node(node, 'and', 'or'):
-        _validate_node(node.left, model, user_model)
-        _validate_node(node.right, model, user_model)
-        return
-    if _node(node, 'eq', 'ne', *ORDERED_KINDS):
-        _validate_node(node.left, model, user_model)
-        _validate_node(node.right, model, user_model)
-        require_lowerable_operand(node.left, model, user_model, reachable=False)
-        require_lowerable_operand(node.right, model, user_model, reachable=False)
-        check_comparison_types(node, model, user_model)
-        return
-    if _node(node, 'contains'):
-        _validate_contains(node, model, user_model)
-        return
-    if _node(node, 'bare'):
-        _validate_bare(node, model, user_model)
-        return
-    if _node(node, 'not', REACHABLE_KIND):
-        if node.kind == REACHABLE_KIND and _node(node.item, 'field'):
+    def contains(self, node):
+        _validate_contains(node, self.model, self.user_model)
+
+    def reachable(self, node):
+        if _node(node.item, 'field'):
             item = node.item
             if item.root == 'permission':
                 raise PermissionConditionError(
@@ -818,79 +835,60 @@ def _validate_node(node, model, user_model):
                     '%s() needs a relation. A root alone is not a path.'
                     % REACHABLE_NAME
                 )
-        _validate_node(node.item, model, user_model)
-        if node.kind == REACHABLE_KIND:
-            require_lowerable_operand(
-                node.item, model, user_model, reachable=True,
-            )
-        return
-    if _node(node, 'const'):
-        return
-    if _node(node, 'call'):
-        for arg in node.item:
-            _validate_node(arg, model, user_model)
-        for leaf in walk(node):
-            if leaf.kind == 'field':
-                require_lowerable_operand(
-                    leaf, model, user_model, reachable=False,
-                )
-        _reject_split_function(node)
-        return
-    if _node(node, 'field'):
-        if node.root == 'object':
-            resolve_field_path(model, node.path, ref_kind='object')
-        elif node.root == 'user':
-            if node.path:
-                resolve_field_path(
-                    user_model, node.path, ref_kind='principal',
-                )
-        elif node.root == 'permission':
-            # A string check only has the permission, its app label, and
-            # its codename. ``name`` and a longer path fail later on some
-            # checks and succeed on others, so registration rejects them.
-            if node.path not in ((), ('app_label',), ('codename',)):
-                raise PermissionConditionError(
-                    'Permission references cannot traverse attributes in V1.'
-                )
-        return
-    raise PermissionConditionError(
-        'Malformed permission condition node %r.' % (node,)
-    )
+        _visit(node.item, self)
+        require_lowerable_operand(
+            node.item, self.model, self.user_model, reachable=True,
+        )
+
+    def compare(self, node):
+        _visit(node.left, self)
+        _visit(node.right, self)
+        require_lowerable_operand(
+            node.left, self.model, self.user_model, reachable=False,
+        )
+        require_lowerable_operand(
+            node.right, self.model, self.user_model, reachable=False,
+        )
+        check_comparison_types(node, self.model, self.user_model)
+
+    def leaf(self, node):
+        if _node(node, 'const'):
+            return
+        if _node(node, 'call'):
+            for arg in node.item:
+                _visit(arg, self)
+            for item in walk(node):
+                if item.kind == 'field':
+                    require_lowerable_operand(
+                        item, self.model, self.user_model, reachable=False,
+                    )
+            _reject_split_function(node)
+            return
+        if _node(node, 'field'):
+            if node.root == 'object':
+                resolve_field_path(self.model, node.path, ref_kind='object')
+            elif node.root == 'user':
+                if node.path:
+                    resolve_field_path(
+                        self.user_model, node.path, ref_kind='principal',
+                    )
+            elif node.root == 'permission':
+                # A string check only has the permission, its app label,
+                # and its codename. ``name`` and a longer path fail later
+                # on some checks and succeed on others, so registration
+                # rejects them.
+                if node.path not in ((), ('app_label',), ('codename',)):
+                    raise PermissionConditionError(
+                        'Permission references cannot traverse attributes in V1.'
+                    )
+            return
+        raise PermissionConditionError(
+            'Malformed permission condition node %r.' % (node,)
+        )
 
 
-def condition_model_key(model):
-    meta = getattr(model, '_meta', None)
-    if meta is not None:
-        return meta.label
-    return model
-
-
-def condition_model_label(model):
-    meta = getattr(model, '_meta', None)
-    if meta is not None:
-        return meta.label
-    return repr(model)
+def _validate_node(node, model, user_model):
+    _visit(node, _ExpressionCheck(model, user_model))
 
 
 _PARSED_NAMED_FILTERS = {}
-
-
-def parse_named_filter(builder, model, code, user_model):
-    """Return the checked tree for one named-filter builder.
-
-    The builder runs once. A later parse of the same builder, model,
-    code, and user model returns that tree. Constants are normalized
-    into durable values. When ``model`` has ``_meta``, field paths and
-    operand types are checked against that model and ``user_model``.
-    """
-    key = (builder, condition_model_key(model), condition_model_key(user_model), code)
-    expr = _PARSED_NAMED_FILTERS.get(key)
-    if expr is not None:
-        return expr
-    expr = capture_expression(
-        builder, ('user', 'permission', 'object'),
-    )
-    if getattr(model, '_meta', None) is not None:
-        validate_expression(expr, model, user_model)
-    _PARSED_NAMED_FILTERS[key] = expr
-    return expr

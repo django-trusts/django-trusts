@@ -406,6 +406,10 @@ def walk(node):
             yield from walk(child)
 
 
+def has_contains(node):
+    return any(item.kind == 'contains' for item in walk(node))
+
+
 def contains_call(node):
     """True when ``node`` or one of its operands is a function call."""
     return any(item.kind == 'call' for item in walk(node))
