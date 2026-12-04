@@ -1,4 +1,13 @@
+from django.db.models import Model
+
+
 class ModelIdentity(object):
+    """Durable saved-instance constant: ``(app_label, model_name, pk)``.
+
+    Stored instead of a live model instance so later mutation or
+    ``refresh_from_db()`` cannot change the registered rules.
+    """
+
     __slots__ = ('app_label', 'model_name', 'pk')
 
     def __init__(self, app_label, model_name, pk):
@@ -6,10 +15,12 @@ class ModelIdentity(object):
         self.model_name = model_name
         self.pk = pk
 
+    def as_tuple(self):
+        return (self.app_label, self.model_name, self.pk)
+
     def __eq__(self, other):
-        meta = getattr(other, '_meta', None)
-        if meta is not None:
-            meta = meta.concrete_model._meta
+        if isinstance(other, Model):
+            meta = other._meta.concrete_model._meta
             return (
                 meta.app_label == self.app_label
                 and meta.model_name == self.model_name
@@ -18,7 +29,9 @@ class ModelIdentity(object):
         return NotImplemented
 
     def __hash__(self):
-        return hash((self.app_label, self.model_name, self.pk))
+        return hash(self.as_tuple())
 
-    def as_tuple(self):
-        return (self.app_label, self.model_name, self.pk)
+    def __repr__(self):
+        return 'ModelIdentity(%r, %r, %r)' % (
+            self.app_label, self.model_name, self.pk,
+        )
