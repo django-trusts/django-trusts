@@ -5,33 +5,16 @@ import pathlib
 
 from django.test import SimpleTestCase
 
-# (path under repo root, enclosing callable, imported module name)
-_LAZY_IMPORT_ALLOWLIST = (
-    # conditions -> trivalent -> conditions (ModelIdentity)
-    (
-        'trusts/plan/conditions.py',
-        'require_lowerable_operand',
-        'trusts.plan.trivalent',
-    ),
-)
-
 
 class NoFunctionImportsInTrustsTest(SimpleTestCase):
     def test_trusts_has_no_function_imports_or_import_shims(self):
         root = pathlib.Path(__file__).resolve().parents[2]
         violations = []
-        allowlist_seen = {entry: False for entry in _LAZY_IMPORT_ALLOWLIST}
 
         for path in sorted((root / 'trusts').rglob('*.py')):
             rel = path.relative_to(root).as_posix()
             tree = ast.parse(path.read_text(encoding='utf-8'), filename=rel)
-            violations.extend(_scan_file(rel, tree, allowlist_seen))
-
-        for entry, seen in allowlist_seen.items():
-            if not seen:
-                violations.append(
-                    'allowlist entry no longer matches any import: %r' % (entry,)
-                )
+            violations.extend(_scan_file(rel, tree))
 
         if violations:
             self.fail(
@@ -40,13 +23,11 @@ class NoFunctionImportsInTrustsTest(SimpleTestCase):
             )
 
 
-def _scan_file(rel, tree, allowlist_seen):
+def _scan_file(rel, tree):
     walker = _TrustsImportWalker()
     walker.visit(tree)
     violations = []
     for imp in walker.function_imports:
-        if _allowlisted(rel, imp, allowlist_seen):
-            continue
         violations.append(
             '%s:%d inside %s: %s'
             % (rel, imp.lineno, imp.owner, _import_desc(imp.node))
@@ -54,17 +35,6 @@ def _scan_file(rel, tree, allowlist_seen):
     for item in walker.shim_violations:
         violations.append('%s:%d %s' % (rel, item.lineno, item.message))
     return violations
-
-
-def _allowlisted(rel, imp, allowlist_seen):
-    module = _import_module_name(imp.node)
-    for entry in _LAZY_IMPORT_ALLOWLIST:
-        path, owner, allowed_module = entry
-        if path != rel or owner != imp.owner or module != allowed_module:
-            continue
-        allowlist_seen[entry] = True
-        return True
-    return False
 
 
 def _import_desc(node):
@@ -76,12 +46,6 @@ def _import_desc(node):
             )
         return 'from %s import %s' % (node.module, names)
     return 'import %s' % ', '.join(alias.name for alias in node.names)
-
-
-def _import_module_name(node):
-    if isinstance(node, ast.Import):
-        return node.names[0].name.split('.')[0]
-    return node.module or ''
 
 
 def _handler_catches_import_error(handler):

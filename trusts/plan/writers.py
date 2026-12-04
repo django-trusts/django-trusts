@@ -13,10 +13,8 @@ from django.db.models import Exists, F, Model, Q, Value
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import (
-    ModelIdentity,
-    resolve_field_path,
-)
+from trusts.plan.conditions import resolve_field_path
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.grammar import REACHABLE_NAME, Tree
 from trusts.plan.trivalent import (
     _permission_app_label, permission_q, has_contains, identity_lookup,

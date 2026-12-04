@@ -32,7 +32,7 @@ from trusts.inspect.snapshot import (
     _json_const,
     _with_hint,
 )
-from trusts.plan.conditions import ModelIdentity
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, walk
 
 
