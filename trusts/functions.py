@@ -10,7 +10,10 @@ nodes, and the compiler emits SQL.
 
 from django.db.models import functions
 
-from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, Tree, unsupported
+from trusts.errors import PermissionConditionError
+from trusts.plan.grammar import (
+    REACHABLE_KIND, REACHABLE_NAME, Symbol, Tree, symbol_path, symbol_root, unsupported,
+)
 
 
 def _comparison(kind):
@@ -75,15 +78,7 @@ class Reachable(object):
     """
 
     def __new__(cls, arg):
-        from trusts.plan.grammar import (
-            Symbol,
-            Tree,
-            symbol_path,
-            symbol_root,
-            unsupported,
-        )
         if isinstance(arg, Symbol) and not symbol_path(arg):
-            from trusts.errors import PermissionConditionError
             if symbol_root(arg) == 'permission':
                 raise PermissionConditionError(
                     '%s() does not apply to a permission field.' % REACHABLE_NAME
