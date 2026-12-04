@@ -137,13 +137,15 @@ def compare(kind, left, right, connection=None):
 _SQL_KINDS = frozenset(('eq', 'ne')) | ORDERED_KINDS
 
 
-# Callbacks are ``fn(node, ops)``. ``force`` is replaced for the children
-# of an ``or`` when ``force_or`` is set. The record itself is not mutated.
+# Callbacks are ``fn(node, ops)``. ``hop`` is None for a row or an along
+# walk. A via hop passes the error raised when an ``or`` arm is missing;
+# that same value drops a None side of ``and``, keeps ``not`` of None as
+# None, skips an ``or`` that does not mention the user when ``force`` is
+# false, and gives the children ``force=True``. The record is not mutated.
 _Sql = namedtuple('_Sql', (
     'boolean', 'contains', 'reachable', 'compare', 'leaf',
-    'force', 'drop_and_none', 'skip_or', 'force_or',
-    'or_strict', 'or_error', 'negate_none',
-), defaults=(False, False, None, False, False, None, False))
+    'force', 'hop',
+), defaults=(False, None))
 
 
 def emit_sql(node, ops):
@@ -153,24 +155,28 @@ def emit_sql(node, ops):
     if kind == 'and':
         left = emit_sql(node.left, ops)
         right = emit_sql(node.right, ops)
-        if ops.drop_and_none:
+        if ops.hop is not None:
             if left is None:
                 return right
             if right is None:
                 return left
         return _and_expr(_as_expr(left), _as_expr(right))
     if kind == 'or':
-        if ops.skip_or is not None and ops.skip_or(node, ops):
+        if (
+            ops.hop is not None
+            and not ops.force
+            and not _mentions(node, 'user')
+        ):
             return None
-        child = ops._replace(force=True) if ops.force_or else ops
+        child = ops._replace(force=True) if ops.hop is not None else ops
         left = emit_sql(node.left, child)
         right = emit_sql(node.right, child)
-        if ops.or_strict and (left is None or right is None):
-            raise ops.or_error
+        if ops.hop is not None and (left is None or right is None):
+            raise ops.hop
         return _or_expr(_as_expr(left), _as_expr(right))
     if kind == 'not':
         value = emit_sql(node.item, ops)
-        if value is None and ops.negate_none:
+        if value is None and ops.hop is not None:
             return None
         return _not_expr(_as_expr(value))
     if kind == 'bare':
@@ -1311,6 +1317,18 @@ def _binding_key(bindings):
     for key in sorted(bindings):
         frozen.append((key, _freeze(bindings[key])))
     return tuple(frozen)
+
+
+def _mentions(node, root):
+    if not isinstance(node, Tree):
+        return False
+    if node.kind == 'field':
+        return node.root == root
+    if node.kind in ('and', 'or', 'eq', 'ne', 'contains'):
+        return _mentions(node.left, root) or _mentions(node.right, root)
+    if node.kind in ('not', 'bare', REACHABLE_KIND):
+        return _mentions(node.item, root)
+    return False
 
 
 def _export_param(param):

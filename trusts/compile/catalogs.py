@@ -41,7 +41,8 @@ from trusts.plan.hops import (
     require_instance,
 )
 from trusts.plan.relations import _candidate_model, bind_checked_user
-from trusts.plan.via import _mentions, protected_row, via_scope
+from trusts.plan.trivalent import _mentions
+from trusts.plan.via import protected_row, via_scope
 from trusts.plan.users import (
     _named_filter_q,
     _permission_binding_for_plan,

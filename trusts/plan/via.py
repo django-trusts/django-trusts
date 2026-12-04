@@ -20,7 +20,6 @@ from django.db.models.fields.related import ManyToManyRel
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.plan.conditions import condition_model_key
 from trusts.plan.identity import ModelIdentity
-from trusts.plan.grammar import REACHABLE_KIND, Tree
 from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.rewrites import CallInput
 from trusts.plan.trivalent import (
@@ -28,6 +27,7 @@ from trusts.plan.trivalent import (
     _forward_fk,
     _as_expr,
     _reached_text,
+    _mentions,
     compare,
     _Sql,
     embed_and,
@@ -527,9 +527,6 @@ def _cannot(name):
 
 
 def _via_ops(user_model, content_model, content, carriers, name, qn, force):
-    def skip_or(node, ops):
-        return not ops.force and not _mentions(node, 'user')
-
     def compare(node, ops):
         if node.kind not in ('eq', 'ne'):
             raise _cannot(name)
@@ -572,12 +569,7 @@ def _via_ops(user_model, content_model, content, carriers, name, qn, force):
         compare=compare,
         leaf=leaf,
         force=force,
-        drop_and_none=True,
-        skip_or=skip_or,
-        force_or=True,
-        or_strict=True,
-        or_error=_cannot(name),
-        negate_none=True,
+        hop=_cannot(name),
     )
 
 
@@ -608,18 +600,6 @@ def _render_hop(record, rules, filters, content, qn):
         return ' AND '.join(parts), carriers
     finally:
         _hop_record.reset(token)
-
-
-def _mentions(node, root):
-    if not isinstance(node, Tree):
-        return False
-    if node.kind == 'field':
-        return node.root == root
-    if node.kind in ('and', 'or', 'eq', 'ne', 'contains'):
-        return _mentions(node.left, root) or _mentions(node.right, root)
-    if node.kind in ('not', 'bare', REACHABLE_KIND):
-        return _mentions(node.item, root)
-    return False
 
 
 def _field_sql(node, user_model, content_model, content, carriers, name, qn,
