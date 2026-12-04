@@ -88,6 +88,7 @@ from trusts.plan.standards import (
     validate_user_rule_name,
 )
 from trusts.plan.via import assert_hop_rules, assert_via_filters
+from trusts.plan.walk import prove_walk_condition
 
 
 
@@ -1924,7 +1925,6 @@ def _install_walk_condition(along, walk_path, walk_model, role):
         return None
     rebased = _rebase_walk_condition(condition, walk_path, walk_model, role)
     _validate_relation_node(rebased, walk_model, None, row_value=True)
-    from trusts.plan.walk import prove_walk_condition
     prove_walk_condition(rebased, walk_model)
     return rebased
 
