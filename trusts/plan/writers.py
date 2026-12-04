@@ -17,7 +17,7 @@ from trusts.plan.conditions import resolve_field_path
 from trusts.plan.grammar import Tree
 from trusts.plan.identity import ModelIdentity
 from trusts.plan.trivalent import (
-    Query, _permission_app_label, identity_lookup, lower,
+    QueryRoot, _permission_app_label, identity_lookup, lower,
 )
 
 
@@ -287,16 +287,31 @@ def _filter_bindings(model, user, perm, user_model):
     return bindings
 
 
+class _ObjectQuery(QueryRoot):
+    """Object-row ``Q``. ``.contains()`` stays ``_compile_contains``."""
+
+    def __init__(self, model, user, perm, user_model):
+        self.model = model
+        self.user = user
+        self.perm = perm
+        self.user_model = user_model
+
+    def bindings(self):
+        return _filter_bindings(
+            self.model, self.user, self.perm, self.user_model,
+        )
+
+    def contains(self, node):
+        return _compile_contains(
+            node, self.model, self.user, self.perm, self.user_model,
+        )
+
+
 def compile_to_q(node, model, user, perm, user_model=None):
     """Compile an expression tree to a Django ``Q`` for ``model`` rows.
 
     Scalar predicates are one three-valued expression. ``.contains()``
     stays a membership lookup and is combined only at ``&`` / ``|``.
     """
-    return lower(node, Query(
-        _filter_bindings(model, user, perm, user_model),
-        lambda item: _compile_contains(
-            item, model, user, perm, user_model,
-        ),
-    ))
+    return lower(node, _ObjectQuery(model, user, perm, user_model))
 

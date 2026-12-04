@@ -26,7 +26,7 @@ from trusts.utils import parse_perm_code
 from trusts.plan.contents import _as_q
 from trusts.plan.relations import _bound_permission_identity, bind_checked_user
 from trusts.plan.grammar import Tree
-from trusts.plan.trivalent import Query, identity_lookup, lower
+from trusts.plan.trivalent import QueryRoot, identity_lookup, lower
 
 
 def _reverse_checked(plan, exists, user_model, permission, content, values,
@@ -123,17 +123,7 @@ def _named_filter_q(named_filters, content, code, singular, user_model):
     if stored is None:
         return None
     _model, expr = stored
-    return lower(expr, Query(
-        _reverse_bindings(content, singular, user_model),
-        lambda item: _contains_outcome(
-            item, content, singular, user_model,
-        ),
-        # A non-tree is not one predicate here: it fails closed below.
-        scalar=lambda node: isinstance(node, Tree),
-        join_and=_drop_and,
-        join_or=_drop_or,
-        reject=_reverse_reject,
-    ))
+    return lower(expr, _ReverseQuery(content, singular, user_model))
 
 
 def _reverse_bindings(content, singular, user_model):
@@ -144,25 +134,42 @@ def _reverse_bindings(content, singular, user_model):
     }
 
 
-def _drop_and(left, right):
-    if left is None or right is None:
-        return None
-    return left & right
+class _ReverseQuery(QueryRoot):
+    """Reverse user queryset. A missing membership side fails closed."""
 
+    def __init__(self, content, singular, user_model):
+        self.content = content
+        self.singular = singular
+        self.user_model = user_model
 
-def _drop_or(left, right):
-    if left is None:
-        return right
-    if right is None:
-        return left
-    return left | right
+    def is_scalar(self, node):
+        return isinstance(node, Tree)
 
+    def bindings(self):
+        return _reverse_bindings(self.content, self.singular, self.user_model)
 
-def _reverse_reject(node):
-    raise TrustsConfigurationError(
-        'Reverse permission query cannot compile permission condition %r.'
-        % (node,)
-    )
+    def combine_and(self, left, right):
+        if left is None or right is None:
+            return None
+        return left & right
+
+    def combine_or(self, left, right):
+        if left is None:
+            return right
+        if right is None:
+            return left
+        return left | right
+
+    def contains(self, node):
+        return _contains_outcome(
+            node, self.content, self.singular, self.user_model,
+        )
+
+    def leaf(self, node):
+        raise TrustsConfigurationError(
+            'Reverse permission query cannot compile permission condition %r.'
+            % (node,)
+        )
 
 
 def _contains_outcome(expr, content, singular, user_model):

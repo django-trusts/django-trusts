@@ -5,7 +5,7 @@ from django.db.models import F, Model, Q, Subquery
 
 from trusts.errors import PermissionConditionError
 from trusts.plan.grammar import Tree, unsupported, walk
-from trusts.plan.trivalent import Query, lower
+from trusts.plan.trivalent import QueryRoot, lower
 from trusts.plan.hops import lookup_text, require_instance
 from trusts.plan.writers import (
     column_q,
@@ -83,14 +83,14 @@ def _is_lookup_expression(value):
     return hasattr(value, 'resolve_expression') and not isinstance(value, Model)
 
 
-class _PredicateCompiler(object):
+class _PredicateCompiler(QueryRoot):
     """Compile one stored predicate node. The node dispatches; Q stays here."""
 
     def __init__(self, record, permission):
         self.record = record
         self.permission = permission
 
-    def _scalar(self, node):
+    def is_scalar(self, node):
         for item in walk(node):
             if item.kind == 'contains':
                 return False
@@ -100,26 +100,28 @@ class _PredicateCompiler(object):
                 return False
         return isinstance(node, Tree)
 
+    def bindings(self):
+        return {'row': ('alias', self.record.root, ())}
+
     def compile(self, node):
         if node is None:
             return None
-        return lower(node, Query(
-            {'row': ('alias', self.record.root, ())},
-            self._contains,
-            scalar=self._scalar,
-            prepare=self._prepare,
-            reject=self._reject,
-        ))
+        return lower(node, self)
 
-    def _prepare(self, node):
+    def compare(self, node):
         if node.kind == 'ne':
             return self._ne(node)
-        return self._eq(node)
+        if node.kind == 'eq':
+            return self._eq(node)
+        return self.leaf(node)
 
-    def _reject(self, node):
+    def leaf(self, node):
         if not isinstance(node, Tree):
             raise unsupported('This condition', 'a relation condition')
         raise unsupported(node.kind, 'a relation condition')
+
+    def contains(self, node):
+        return self._contains(node)
 
     def _eq(self, node):
         partner = node.check_partner()

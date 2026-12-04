@@ -61,6 +61,7 @@ from trusts.errors import PermissionConditionError, TrustsConfigurationError
 T = TypeVar('T', bound=Model)
 from trusts.compile.catalogs import Catalog, Question
 from trusts.plan.conditions import (
+    _Check,
     capture_expression,
     check_comparison_types,
     check_const_member,
@@ -73,6 +74,7 @@ from trusts.plan.conditions import (
     require_lowerable_operand,
     resolve_field_path,
 )
+from trusts.plan.roots import lower
 from trusts.plan.relations import PlanQueryCompiler, RelationPlan, bind_checked_user
 from trusts.plan.standards import (
     UserCondition,
@@ -1284,42 +1286,28 @@ def _reject_check_hop(node, where, *, member):
     )
 
 
-def _validate_relation_node(node, root, permission_model, *,
-                            permission_target=None, delegated=False,
-                            matches=None, registered_permission=None,
-                            row_value=False):
-    where = _relation_where(delegated)
-    if not isinstance(node, Tree):
-        raise unsupported('This condition', where)
-    if node.kind in ('and', 'or'):
-        _validate_relation_node(
-            node.left, root, permission_model,
-            permission_target=permission_target, delegated=delegated,
-            matches=matches, registered_permission=registered_permission,
-            row_value=row_value,
-        )
-        _validate_relation_node(
-            node.right, root, permission_model,
-            permission_target=permission_target, delegated=delegated,
-            matches=matches, registered_permission=registered_permission,
-            row_value=row_value,
-        )
-        return
-    if node.kind == 'not':
-        _validate_relation_node(
-            node.item, root, permission_model,
-            permission_target=permission_target, delegated=delegated,
-            matches=matches, registered_permission=registered_permission,
-            row_value=row_value,
-        )
-        return
-    if node.kind == 'bare':
+class _RelationCheck(_Check):
+    """Registration-time relation predicate. Zero SQL."""
+
+    def __init__(self, root, permission_model, *, permission_target=None,
+                 delegated=False, matches=None, registered_permission=None,
+                 row_value=False):
+        self.root = root
+        self.permission_model = permission_model
+        self.permission_target = permission_target
+        self.delegated = delegated
+        self.matches = matches
+        self.registered_permission = registered_permission
+        self.row_value = row_value
+        self.where = _relation_where(delegated)
+
+    def boolean(self, node):
         _require_row_field(node.item)
         require_boolean_field(
-            root, node.item.path, 'condition', where='a relation condition',
+            self.root, node.item.path, 'condition', where='a relation condition',
         )
-        return
-    if node.kind == REACHABLE_KIND:
+
+    def reachable(self, node):
         item = node.item
         if getattr(item, 'kind', None) != 'field':
             raise PermissionConditionError(
@@ -1331,27 +1319,41 @@ def _validate_relation_node(node, root, permission_model, *,
                 % REACHABLE_NAME
             )
         _require_row_field(item)
-        resolve_field_path(root, item.path, ref_kind='condition')
-        require_lowerable_operand(item, root, root, reachable=True)
-        return
-    if needs_expression(node):
-        _validate_expression_comparison(node, root)
-        return
-    if node.kind in ('eq', 'ne'):
+        resolve_field_path(self.root, item.path, ref_kind='condition')
+        require_lowerable_operand(item, self.root, self.root, reachable=True)
+
+    def compare(self, node):
+        if needs_expression(node):
+            _validate_expression_comparison(node, self.root)
+            return
         _validate_row_comparison(
-            node, root, delegated=delegated, matches=matches,
+            node, self.root, delegated=self.delegated, matches=self.matches,
         )
-        return
-    if node.kind == 'contains':
+
+    def contains(self, node):
         _validate_row_contains(
-            node, root, permission_model,
-            permission_target=permission_target, delegated=delegated,
-            matches=matches,
-            registered_permission=registered_permission,
-            row_value=row_value,
+            node, self.root, self.permission_model,
+            permission_target=self.permission_target,
+            delegated=self.delegated, matches=self.matches,
+            registered_permission=self.registered_permission,
+            row_value=self.row_value,
         )
-        return
-    raise unsupported(node.kind, where)
+
+    def leaf(self, node):
+        if not isinstance(node, Tree):
+            raise unsupported('This condition', self.where)
+        raise unsupported(getattr(node, 'kind', node), self.where)
+
+
+def _validate_relation_node(node, root, permission_model, *,
+                            permission_target=None, delegated=False,
+                            matches=None, registered_permission=None,
+                            row_value=False):
+    lower(node, _RelationCheck(
+        root, permission_model, permission_target=permission_target,
+        delegated=delegated, matches=matches,
+        registered_permission=registered_permission, row_value=row_value,
+    ))
 
 
 def _validate_expression_comparison(node, root):

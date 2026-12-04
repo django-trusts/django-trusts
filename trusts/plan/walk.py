@@ -17,11 +17,13 @@ from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.trivalent import (
     Expr,
     Scope,
-    _and_expr,
+    SqlRoot,
     _export_param,
     _exporting,
+    _forward_fk,
+    _names_attname,
     _not_expr,
-    _or_expr,
+    _reverse_one_to_one,
     _runtime_param,
     embed_and,
     field_operand,
@@ -221,53 +223,47 @@ def prove_walk_condition(node, model):
 
 def compile_walk_condition(node, model, connection):
     """SQL for ``node`` on one walked row. ``{alias}`` names that row."""
-    return _lower_walk_node(node, model, connection)
+    return lower(node, _Along(model, connection))
 
 
-def _lower_walk_node(node, model, connection):
-    qn = connection.ops.quote_name
-    identity = _identity_comparison(node, model, qn)
-    if identity is not None:
-        return identity
-    if node.kind == 'contains':
-        return _contains_expr(node, model, qn)
-    if node.kind in ('and', 'or'):
-        left = _lower_walk_node(node.left, model, connection)
-        right = _lower_walk_node(node.right, model, connection)
-        if node.kind == 'and':
-            return _and_expr(left, right)
-        return _or_expr(left, right)
-    if node.kind == 'not':
-        return _not_expr(_lower_walk_node(node.item, model, connection))
-    try:
-        return lower(node, Scope(
-            {'row': ('alias', model, ())}, qn, connection, '{alias}',
-        ))
-    except PermissionConditionError:
-        raise
-    except Exception as exc:
-        raise PermissionConditionError(
-            'This condition cannot be rendered in SQL: %s' % exc
-        ) from exc
+class _Along(SqlRoot):
+    """Along-row SQL. Identity comparisons stay off ``correlated()``."""
 
-
-def _forward_link(field):
-    """Concrete forward FK or one-to-one, including a non-PK ``to_field``."""
-    return bool(
-        getattr(field, 'concrete', False)
-        and (
-            getattr(field, 'many_to_one', False)
-            or getattr(field, 'one_to_one', False)
+    def __init__(self, model, connection):
+        self.model = model
+        self.connection = connection
+        self.qn = connection.ops.quote_name
+        self.scope = Scope(
+            {'row': ('alias', model, ())}, self.qn, connection, '{alias}',
         )
-    )
 
+    def compare(self, node):
+        found = _identity_comparison(node, self.model, self.qn)
+        if found is not None:
+            return found
+        return self._scope(node)
 
-def _reverse_link(field):
-    """Reverse one-to-one. The forward key lives on the related row."""
-    return bool(
-        getattr(field, 'one_to_one', False)
-        and not getattr(field, 'concrete', False)
-    )
+    def contains(self, node):
+        return _contains_expr(node, self.model, self.qn)
+
+    def boolean(self, node):
+        return self._scope(node)
+
+    def reachable(self, node):
+        return self._scope(node)
+
+    def leaf(self, node):
+        return self._scope(node)
+
+    def _scope(self, node):
+        try:
+            return lower(node, self.scope)
+        except PermissionConditionError:
+            raise
+        except Exception as exc:
+            raise PermissionConditionError(
+                'This condition cannot be rendered in SQL: %s' % exc
+            ) from exc
 
 
 def _link_ends(field):
@@ -277,9 +273,9 @@ def _link_ends(field):
     one-to-one stores it on the related row. Either column may be a
     non-PK ``to_field`` or a ``db_column``.
     """
-    if _forward_link(field):
+    if _forward_fk(field):
         return field.remote_field.model, field.target_field.column, field.column
-    if _reverse_link(field):
+    if _reverse_one_to_one(field):
         forward = field.field
         return field.related_model, forward.column, forward.target_field.column
     raise PermissionConditionError(
@@ -292,10 +288,24 @@ def _follow(field):
     return related
 
 
-def _names_column(field, name):
-    """True when ``name`` is the attname, not the relation name."""
-    attname = getattr(field, 'attname', None)
-    return bool(attname) and name == attname and name != field.name
+def _collection_field(model, path, error):
+    """Last field on ``path`` and the links that reach the row holding it."""
+    current = model
+    hops = []
+    field = None
+    for index, name in enumerate(path):
+        try:
+            field = current._meta.get_field(name)
+        except Exception as exc:
+            raise error from exc
+        if index == len(path) - 1:
+            break
+        try:
+            current = _follow(field)
+        except PermissionConditionError as exc:
+            raise error from exc
+        hops.append(field)
+    return field, hops
 
 
 def _contains_expr(node, model, qn):
@@ -304,24 +314,10 @@ def _contains_expr(node, model, qn):
         raise PermissionConditionError(
             'This condition cannot be rendered in SQL.'
         )
-    current = model
-    hops = []
-    field = None
-    for index, name in enumerate(left.path):
-        try:
-            field = current._meta.get_field(name)
-        except Exception as exc:
-            raise PermissionConditionError(
-                'This condition cannot be rendered in SQL.'
-            ) from exc
-        if index != len(left.path) - 1:
-            try:
-                current = _follow(field)
-            except PermissionConditionError as exc:
-                raise PermissionConditionError(
-                    'This condition cannot be rendered in SQL.'
-                ) from exc
-            hops.append(field)
+    field, hops = _collection_field(
+        model, left.path,
+        PermissionConditionError('This condition cannot be rendered in SQL.'),
+    )
     member_sql, member_params = _member_sql(node.right, model, qn)
     if getattr(field, 'many_to_many', False) and not isinstance(field, ManyToManyRel):
         return _m2m_contains(field, hops, member_sql, member_params, qn)
@@ -480,18 +476,19 @@ def _fk_for_column(model, column):
     )
 
 
-def _m2m_contains(field, hops, member_sql, member_params, qn):
+def _m2m_contains(field, hops, member_sql, member_params, qn,
+                  probe='cndm', pk_name='cndpk'):
     forward, here_col, there_col = _m2m_columns(field)
     through = forward.remote_field.through
     here_fk = _fk_for_column(through, here_col)
     far_fk = _fk_for_column(through, there_col)
-    probe = qn('cndm')
+    probe = qn(probe)
     through_sql = '%s AS %s' % (qn(through._meta.db_table), probe)
     owner, frm, where = _chain(hops, qn)
     link = '%s.%s = %s.%s' % (
         probe, qn(here_fk.column), owner, qn(here_fk.target_field.column),
     )
-    far_join, far = _far_membership(far_fk, probe, member_sql, qn, 'cndpk')
+    far_join, far = _far_membership(far_fk, probe, member_sql, qn, pk_name)
     if hops:
         sql = 'EXISTS (SELECT 1 FROM %s JOIN %s ON %s%s WHERE %s AND %s)' % (
             frm, through_sql, link, far_join, where, far,
@@ -522,9 +519,9 @@ def _relation_fk(model, path):
             return None
         last = index == len(path) - 1
         if last:
-            if _names_column(field, name):
+            if _names_attname(field, name):
                 return None
-            if not (_forward_link(field) or _reverse_link(field)):
+            if not (_forward_fk(field) or _reverse_one_to_one(field)):
                 return None
             return field, tuple(prefix)
         try:
@@ -552,10 +549,10 @@ def _identity_comparison(node, model, qn):
     if resolved is None:
         return None
     fk, hops = resolved
-    if _forward_link(fk) and _fk_stores_pk(fk):
+    if _forward_fk(fk) and _fk_stores_pk(fk):
         return None
     params = (member_pk(right.value),)
-    if _reverse_link(fk):
+    if _reverse_one_to_one(fk):
         owner, frm, where = _chain(hops + (fk,), qn)
         related = fk.related_model
         sql = '((SELECT %s.%s FROM %s WHERE %s) = %%s)' % (

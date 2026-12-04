@@ -17,7 +17,6 @@ This module does not choose which content row a ``via=`` carrier reads.
 """
 
 import copy
-from collections import namedtuple
 from datetime import datetime
 from decimal import Decimal
 
@@ -27,8 +26,9 @@ from django.db.models.expressions import Expression
 from django.db.models.lookups import Lookup
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, walk
+from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, Tree
 from trusts.plan.identity import ModelIdentity
+from trusts.plan.roots import WALK, has_contains, lower
 
 
 class _Marked(object):
@@ -369,98 +369,67 @@ def _permission_app_label(perm):
     return None
 
 
-Query = namedtuple('Query', (
-    'bindings', 'contains', 'scalar', 'join_and', 'join_or', 'reject',
-    'prepare',
-), defaults=(None, None, None, None, None))
+class SqlRoot(object):
+    """Row SQL. ``and`` / ``or`` / ``not`` join ``Expr`` values."""
 
+    def ready(self, node):
+        return WALK
 
-def lower(node, resolver):
-    # A Scope becomes three-valued SQL. A Query is the same & / | walk
-    # for a queryset root: scalar nodes stay one expression, and
-    # .contains() stays on that root.
-    if isinstance(resolver, Scope):
-        return _lower_scope(node, resolver)
-    return _lower_query(node, resolver)
+    def open_or(self, node):
+        return self
 
+    def combine_and(self, left, right):
+        return _and_expr(_as_expr(left), _as_expr(right))
 
-def _lower_scope(node, scope):
-    kind = node.kind
-    if kind == 'and':
-        return _and_expr(
-            _lower_scope(node.left, scope), _lower_scope(node.right, scope),
+    def combine_or(self, left, right):
+        return _or_expr(_as_expr(left), _as_expr(right))
+
+    def negate(self, value):
+        return _not_expr(_as_expr(value))
+
+    def leaf(self, node):
+        raise PermissionConditionError(
+            'Cannot lower condition node %r to SQL.' % (node,)
         )
-    if kind == 'or':
-        return _or_expr(
-            _lower_scope(node.left, scope), _lower_scope(node.right, scope),
-        )
-    if kind == 'not':
-        return _not_expr(_lower_scope(node.item, scope))
-    if kind == 'bare':
-        operand = scope.operand(node.item)
-        field = operand.output_field
-        if (
-            field is not None
-            and field.get_internal_type() == 'BooleanField'
+
+    contains = leaf
+
+
+class QueryRoot(object):
+    """A queryset root. A tree with no ``.contains()`` is one predicate."""
+
+    def ready(self, node):
+        scalar = self.is_scalar(node)
+        if isinstance(node, Tree) and node.kind == 'not' and not (
+            scalar and not has_contains(node)
         ):
-            prepared = True
-            if scope.connection is not None:
-                try:
-                    prepared = field.get_db_prep_value(True, scope.connection)
-                except Exception:
-                    prepared = True
-            return Expr(
-                operand.value_sql + ' = %s',
-                operand.value_params + (
-                    _Marked(prepared, const_hint=operand.export_hint or 'literal'),
-                ),
-                'cmp',
-            )
-    if kind == REACHABLE_KIND:
-        operand = scope.reachable_operand(node.item)
-        return Expr(
-            _reached_text(operand.reached_sql), operand.reached_params,
+            return self.leaf(node)
+        if scalar and not has_contains(node):
+            return permission_q(node, self.bindings())
+        return WALK
+
+    def is_scalar(self, node):
+        return True
+
+    def bindings(self):
+        raise NotImplementedError
+
+    def open_or(self, node):
+        return self
+
+    def combine_and(self, left, right):
+        return left & right
+
+    def combine_or(self, left, right):
+        return left | right
+
+    def leaf(self, node):
+        raise PermissionConditionError(
+            'Permission condition did not produce a comparison, '
+            '%s(), .contains(), or boolean field.' % REACHABLE_NAME
         )
-    if kind == 'ne' or kind in _COMPARE:
-        return compare(
-            kind, scope.operand(node.left), scope.operand(node.right),
-            scope.connection,
-        )
-    raise PermissionConditionError(
-        'Cannot lower condition node %r to SQL.' % (node,)
-    )
 
-
-def _lower_query(node, query):
-    # A node with no ``.contains()`` is one predicate when this root says
-    # so. Roots that pass no ``scalar`` treat every such node that way,
-    # including a non-tree. A root that passes ``scalar`` decides.
-    if not has_contains(node) and (
-        query.scalar is None or query.scalar(node)
-    ):
-        return permission_q(node, query.bindings)
-    kind = getattr(node, 'kind', None)
-    if kind == 'and' or kind == 'or':
-        left = _lower_query(node.left, query)
-        right = _lower_query(node.right, query)
-        custom = query.join_and if kind == 'and' else query.join_or
-        if custom is not None:
-            return custom(left, right)
-        return (left & right) if kind == 'and' else (left | right)
-    if kind == 'contains':
-        return query.contains(node)
-    if query.prepare is not None and kind in ('eq', 'ne'):
-        return query.prepare(node)
-    if query.reject is not None:
-        return query.reject(node)
-    raise PermissionConditionError(
-        'Permission condition did not produce a comparison, '
-        '%s(), .contains(), or boolean field.' % REACHABLE_NAME
-    )
-
-
-def has_contains(node):
-    return any(item.kind == 'contains' for item in walk(node))
+    negate = boolean = reachable = compare = contains = leaf
 
 
 def prepare_value(value):
@@ -755,7 +724,7 @@ def _referenced_prefix(query, raw_alias, hops):
 
 
 def correlated(model, hops, leaf_column, source, qn, *, reachable,
-               query=None, raw_alias=None):
+               query=None, raw_alias=None, alias_at=None):
     """Scalar value or ``EXISTS`` from ``source``.
 
     ``source`` is ``('alias', sql)`` or ``('pk', pk, model)``. A join that
@@ -788,7 +757,7 @@ def correlated(model, hops, leaf_column, source, qn, *, reachable,
         parts = []
         where = None
         for index, (kind, field) in enumerate(hops):
-            dest = qn('h%d' % index)
+            dest = qn(('h%d' % index) if alias_at is None else alias_at(index))
             related = _related(kind, field)
             cond = _join_cond(kind, field, prev, dest, qn)
             table = qn(related._meta.db_table)
@@ -816,7 +785,7 @@ def correlated(model, hops, leaf_column, source, qn, *, reachable,
     parts = ['%s AS %s' % (table, src)]
     prev = src
     for index, (kind, field) in enumerate(hops):
-        dest = qn('h%d' % index)
+        dest = qn(('h%d' % index) if alias_at is None else alias_at(index))
         related = _related(kind, field)
         cond = _join_cond(kind, field, prev, dest, qn)
         parts.append(
@@ -835,7 +804,8 @@ def correlated(model, hops, leaf_column, source, qn, *, reachable,
     return '(%s)' % body, (pk,)
 
 
-def field_operand(model, path, source, qn, query=None, raw_alias=None):
+def field_operand(model, path, source, qn, query=None, raw_alias=None,
+                  alias_at=None):
     """Value of ``path`` and whether its owning row was joined."""
     if not path:
         if source[0] == 'alias':
@@ -852,11 +822,11 @@ def field_operand(model, path, source, qn, query=None, raw_alias=None):
     hops, leaf = split_value_path(model, path)
     value_sql, value_params = correlated(
         model, hops, leaf.column, source, qn, reachable=False,
-        query=query, raw_alias=raw_alias,
+        query=query, raw_alias=raw_alias, alias_at=alias_at,
     )
     reached_sql, reached_params = correlated(
         model, hops, leaf.column, source, qn, reachable=True,
-        query=query, raw_alias=raw_alias,
+        query=query, raw_alias=raw_alias, alias_at=alias_at,
     )
     identity_sql = None
     identity_params = ()
@@ -868,6 +838,7 @@ def field_operand(model, path, source, qn, query=None, raw_alias=None):
         identity_sql, identity_params = correlated(
             model, tuple(hops) + (('fk', leaf),), identity_field.column,
             source, qn, reachable=False, query=query, raw_alias=raw_alias,
+            alias_at=alias_at,
         )
     return Operand(
         value_sql, value_params, reached_sql, reached_params, False, leaf,
@@ -924,7 +895,7 @@ def reachable_operand(model, path, source, qn, query=None, raw_alias=None):
     return Operand('(1=0)', (), reached_sql, reached_params, False)
 
 
-class Scope(object):
+class Scope(SqlRoot):
     """How a root becomes a row. Bindings name alias, pk, or permission."""
 
     def __init__(self, bindings, qn, connection, alias_sql,
@@ -935,6 +906,40 @@ class Scope(object):
         self.alias_sql = alias_sql
         self.query = query
         self.raw_alias = raw_alias
+
+    def boolean(self, node):
+        operand = self.operand(node.item)
+        field = operand.output_field
+        if (
+            field is not None
+            and field.get_internal_type() == 'BooleanField'
+        ):
+            prepared = True
+            if self.connection is not None:
+                try:
+                    prepared = field.get_db_prep_value(True, self.connection)
+                except Exception:
+                    prepared = True
+            return Expr(
+                operand.value_sql + ' = %s',
+                operand.value_params + (
+                    _Marked(prepared, const_hint=operand.export_hint or 'literal'),
+                ),
+                'cmp',
+            )
+        return self.leaf(node)
+
+    def reachable(self, node):
+        operand = self.reachable_operand(node.item)
+        return Expr(
+            _reached_text(operand.reached_sql), operand.reached_params,
+        )
+
+    def compare(self, node):
+        return compare(
+            node.kind, self.operand(node.left), self.operand(node.right),
+            self.connection,
+        )
 
     def operand(self, node):
         if node.kind == 'const':

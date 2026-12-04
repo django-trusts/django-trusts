@@ -18,14 +18,15 @@ from django.db.models import BooleanField, F, Q
 from django.db.models.expressions import RawSQL
 
 from trusts.plan.conditions import (
+    _Check,
     capture_expression,
     require_boolean_field,
     validate_expression,
 )
 from trusts.plan.grammar import (
-    REACHABLE_KIND, ORDERED_KINDS, Tree, contains_call, unsupported,
+    ORDERED_KINDS, Tree, contains_call, unsupported,
 )
-from trusts.plan.trivalent import Query, identity_lookup, lower
+from trusts.plan.trivalent import QueryRoot, identity_lookup, lower
 from trusts.plan.writers import (
     contains_q,
     member_pk,
@@ -159,6 +160,36 @@ def _require_user_boolean(model, node, name):
     )
 
 
+class _UserRule(_Check):
+    """User-rule checks. Comparisons reuse the expression checker."""
+
+    def __init__(self, model, name):
+        self.model = model
+        self.name = name
+
+    def boolean(self, node):
+        _require_user_boolean(self.model, node.item, self.name)
+
+    def reachable(self, node):
+        validate_expression(node, self.model, self.model)
+
+    def compare(self, node):
+        if node.kind in ORDERED_KINDS:
+            raise unsupported('Ordered comparison', 'a user condition')
+        if contains_call(node):
+            raise unsupported('An SQL function', 'a user condition')
+        validate_expression(node, self.model, self.model)
+
+    def contains(self, node):
+        if contains_call(node):
+            raise unsupported('An SQL function', 'a user condition')
+        validate_expression(node, self.model, self.model)
+
+    def leaf(self, node):
+        kind = getattr(node, 'kind', None)
+        raise unsupported(kind if kind is not None else node, 'a user condition')
+
+
 def validate_user_rule(model, expr, name):
     """Check user rule ``name`` against ``model``.
 
@@ -166,27 +197,7 @@ def validate_user_rule(model, expr, name):
     through a relation. Comparisons and ``.contains()`` use the shared
     expression checker. ``model`` is the principal model.
     """
-    if expr.kind in ('and', 'or'):
-        validate_user_rule(model, expr.left, name)
-        validate_user_rule(model, expr.right, name)
-        return
-    if expr.kind == 'not':
-        validate_user_rule(model, expr.item, name)
-        return
-    if expr.kind == 'bare':
-        _require_user_boolean(model, expr.item, name)
-        return
-    if expr.kind == REACHABLE_KIND:
-        validate_expression(expr, model, model)
-        return
-    if expr.kind in ORDERED_KINDS:
-        raise unsupported('Ordered comparison', 'a user condition')
-    if expr.kind in ('eq', 'ne', 'contains'):
-        if contains_call(expr):
-            raise unsupported('An SQL function', 'a user condition')
-        validate_expression(expr, model, model)
-        return
-    raise unsupported(expr.kind, 'a user condition')
+    lower(expr, _UserRule(model, name))
 
 
 def concrete_rule(expr, name, user_model):
@@ -210,17 +221,27 @@ def _user_bindings(path, scope):
     return {'user': ('alias', scope, prefix)}
 
 
-def _reject_user_condition(node):
-    kind = getattr(node, 'kind', None)
-    raise unsupported(kind if kind is not None else node, 'a user condition')
+class _UserQuery(QueryRoot):
+    """User-condition ``Q``. Ordered comparisons and SQL functions reject."""
+
+    def __init__(self, path, scope, user_model):
+        self.path = path
+        self.scope = scope
+        self.user_model = user_model
+
+    def bindings(self):
+        return _user_bindings(self.path, self.scope)
+
+    def contains(self, node):
+        return _compile_user_contains(self.path, node, self.user_model)
+
+    def leaf(self, node):
+        kind = getattr(node, 'kind', None)
+        raise unsupported(kind if kind is not None else node, 'a user condition')
 
 
 def _compile(path, expr, scope, user_model):
-    return lower(expr, Query(
-        _user_bindings(path, scope),
-        lambda node: _compile_user_contains(path, node, user_model),
-        reject=_reject_user_condition,
-    ))
+    return lower(expr, _UserQuery(path, scope, user_model))
 
 
 def _compile_user_contains(path, node, user_model):

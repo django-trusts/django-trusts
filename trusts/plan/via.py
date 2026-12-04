@@ -25,6 +25,7 @@ from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.rewrites import CallInput
 from trusts.plan.trivalent import (
     Operand,
+    SqlRoot,
     _forward_fk,
     _and_expr,
     _as_expr,
@@ -33,10 +34,9 @@ from trusts.plan.trivalent import (
     _reached_text,
     compare,
     embed_and,
-    concrete_owner_hops,
-    correlated,
     reachable_operand,
     field_operand,
+    lower,
     pk_operand,
     relation_pk_name,
     relation_target,
@@ -53,7 +53,7 @@ from trusts.plan.walk import (
     _column_equals,
     _far_membership,
     _fk_stores_pk,
-    _follow,
+    _collection_field,
     _grant_walk_attname,
     _m2m_columns,
     _m2m_contains,
@@ -429,17 +429,15 @@ def _render_hop(record, rules, filters, content, qn):
         for name, expr, skipped in rules:
             if skipped:
                 continue
-            rendered = _walk_node(
-                expr, user_model, content_model, content, carriers, name,
-                qn, force=True,
-            )
+            rendered = lower(expr, Hop(
+                user_model, content_model, content, carriers, name, qn, True,
+            ))
             if rendered:
                 parts.append(embed_and(_as_expr(rendered)))
         for expr in filters:
-            rendered = _walk_node(
-                expr, user_model, content_model, content, carriers, None,
-                qn, force=False,
-            )
+            rendered = lower(expr, Hop(
+                user_model, content_model, content, carriers, None, qn, False,
+            ))
             if rendered:
                 parts.append(embed_and(_as_expr(rendered)))
         return ' AND '.join(parts), carriers
@@ -459,194 +457,83 @@ def _mentions(node, root):
     return False
 
 
-def _walk_node(node, user_model, content_model, content, carriers, name, qn,
-               force):
-    if not isinstance(node, Tree):
-        raise _cannot(name)
-    if node.kind == 'and':
-        left = _walk_node(
-            node.left, user_model, content_model, content, carriers, name,
-            qn, force,
+class Hop(SqlRoot):
+    """One via hop. Subtrees that never mention the user drop out."""
+
+    def __init__(self, user_model, content_model, content, carriers, name, qn,
+                 force):
+        self.user_model = user_model
+        self.content_model = content_model
+        self.content = content
+        self.carriers = carriers
+        self.name = name
+        self.qn = qn
+        self.force = force
+
+    def open_or(self, node):
+        if not self.force and not _mentions(node, 'user'):
+            return None
+        if self.force:
+            return self
+        return Hop(
+            self.user_model, self.content_model, self.content, self.carriers,
+            self.name, self.qn, True,
         )
-        right = _walk_node(
-            node.right, user_model, content_model, content, carriers, name,
-            qn, force,
-        )
+
+    def combine_and(self, left, right):
         if left is None:
             return right
         if right is None:
             return left
         return _and_expr(_as_expr(left), _as_expr(right))
-    if node.kind == 'or':
-        if (
-            not force
-            and not _mentions(node, 'user')
-        ):
-            return None
-        left = _walk_node(
-            node.left, user_model, content_model, content, carriers, name,
-            qn, True,
-        )
-        right = _walk_node(
-            node.right, user_model, content_model, content, carriers, name,
-            qn, True,
-        )
+
+    def combine_or(self, left, right):
         if left is None or right is None:
-            raise _cannot(name)
+            raise _cannot(self.name)
         return _or_expr(_as_expr(left), _as_expr(right))
-    if node.kind == 'not':
-        inner = _walk_node(
-            node.item, user_model, content_model, content, carriers, name,
-            qn, force,
-        )
-        if inner is None:
+
+    def negate(self, value):
+        if value is None:
             return None
-        return _not_expr(_as_expr(inner))
-    if node.kind == 'bare':
-        return _walk_node(
-            node.item, user_model, content_model, content, carriers, name,
-            qn, force,
-        )
-    if node.kind == 'field':
-        return _field_sql(
-            node, user_model, content_model, content, carriers, name, qn, force,
-        )
-    if node.kind in ('eq', 'ne'):
+        return _not_expr(_as_expr(value))
+
+    def boolean(self, node):
+        return lower(node.item, self)
+
+    def compare(self, node):
+        if node.kind not in ('eq', 'ne'):
+            raise _cannot(self.name)
         return _compare_sql(
-            node, user_model, content_model, content, carriers, name, qn, force,
+            node, self.user_model, self.content_model, self.content,
+            self.carriers, self.name, self.qn, self.force,
         )
-    if node.kind == REACHABLE_KIND:
-        if not force and not _mentions(node, 'user'):
+
+    def contains(self, node):
+        return _contains_sql(
+            node, self.user_model, self.content_model, self.content,
+            self.carriers, self.name, self.qn, self.force,
+        )
+
+    def reachable(self, node):
+        if not self.force and not _mentions(node, 'user'):
             return None
         field = node.item
         if getattr(field, 'kind', None) != 'field' or field.root != 'user':
-            raise _cannot(name)
+            raise _cannot(self.name)
         try:
             return _reached_text(reachable_operand(
-                user_model, field.path, ('alias', '{alias}'), qn,
+                self.user_model, field.path, ('alias', '{alias}'), self.qn,
             ).reached_sql)
         except PermissionConditionError as exc:
-            raise _cannot(name) from exc
-    if node.kind == 'contains':
-        return _contains_sql(
-            node, user_model, content_model, content, carriers, name, qn, force,
-        )
-    raise _cannot(name)
+            raise _cannot(self.name) from exc
 
-
-def _stored_column(field, name):
-    if (
-        not getattr(field, 'concrete', False)
-        or getattr(field, 'many_to_many', False)
-    ):
-        raise _cannot(name)
-    return field
-
-
-def _local_field(model, path, name):
-    if not path:
-        return model._meta.pk
-    if len(path) != 1:
-        raise _cannot(name)
-    try:
-        field = model._meta.get_field(path[0])
-    except Exception as exc:
-        raise _cannot(name) from exc
-    return _stored_column(field, name)
-
-
-def _parent_column_sql(model, field, prev, qn, name):
-    """Select ``field`` from the parent table that stores it.
-
-    ``prev`` is the alias of ``model``. An empty parent chain means
-    the column is already on that alias.
-    """
-    hops = concrete_owner_hops(model, field)
-    if not hops:
-        return '%s.%s' % (prev, qn(field.column))
-    sql, params = correlated(
-        model, hops, field.column, ('alias', prev), qn, reachable=False,
-    )
-    if params:
-        raise _cannot(name)
-    return sql
-
-
-def _join_forward(from_sql, where_sql, prev, field, dest, qn):
-    related = field.remote_field.model
-    quoted = qn(dest)
-    cond = '%s.%s = %s.%s' % (
-        quoted, qn(field.target_field.column),
-        prev, qn(field.column),
-    )
-    if not from_sql:
-        from_sql = '%s AS %s' % (qn(related._meta.db_table), quoted)
-        where_sql = cond
-    else:
-        from_sql += ' JOIN %s AS %s ON %s' % (
-            qn(related._meta.db_table), quoted, cond,
-        )
-    return from_sql, where_sql, quoted
-
-
-def _user_expr(model, path, name, qn):
-    """SQL for one user path on the walked row.
-
-    One local column stays ``{alias}.column``, so an unnested comparison
-    is unchanged. A column inherited from a concrete parent is a scalar
-    subquery through that parent link. A longer forward chain is a
-    scalar subquery off that row: each hop joins the related table, and
-    the last column is the stored target (``to_field`` and ``db_column``).
-    The subquery does not name the recursive result.
-    """
-    if len(path) <= 1:
-        field = _local_field(model, path, name)
-        if not path or field.model._meta.db_table == model._meta.db_table:
-            return '{alias}.%s' % qn(field.column), field
-        return _parent_column_sql(model, field, '{alias}', qn, name), field
-    current = model
-    prev = '{alias}'
-    from_sql = ''
-    where_sql = ''
-    aliases = 0
-    for part in path[:-1]:
-        try:
-            field = current._meta.get_field(part)
-        except Exception as exc:
-            raise _cannot(name) from exc
-        if not (
-            getattr(field, 'concrete', False)
-            and (
-                getattr(field, 'many_to_one', False)
-                or getattr(field, 'one_to_one', False)
+    def leaf(self, node):
+        if getattr(node, 'kind', None) == 'field':
+            return _field_sql(
+                node, self.user_model, self.content_model, self.content,
+                self.carriers, self.name, self.qn, self.force,
             )
-        ):
-            raise _cannot(name)
-        for _kind, link in concrete_owner_hops(current, field):
-            aliases += 1
-            from_sql, where_sql, prev = _join_forward(
-                from_sql, where_sql, prev, link, 'hopu%s' % aliases, qn,
-            )
-        aliases += 1
-        from_sql, where_sql, prev = _join_forward(
-            from_sql, where_sql, prev, field, 'hopu%s' % aliases, qn,
-        )
-        current = field.remote_field.model
-    try:
-        last = current._meta.get_field(path[-1])
-    except Exception as exc:
-        raise _cannot(name) from exc
-    last = _stored_column(last, name)
-    select_alias = prev
-    for _kind, link in concrete_owner_hops(current, last):
-        aliases += 1
-        from_sql, where_sql, select_alias = _join_forward(
-            from_sql, where_sql, select_alias, link, 'hopu%s' % aliases, qn,
-        )
-    sql = '(SELECT %s.%s FROM %s WHERE %s)' % (
-        select_alias, qn(last.column), from_sql, where_sql,
-    )
-    return sql, last
+        raise _cannot(self.name)
 
 
 def _field_sql(node, user_model, content_model, content, carriers, name, qn,
@@ -776,8 +663,16 @@ def _via_other_operand(node, user_model, content_model, content, carriers, name,
 def _user_operand(node, user_model, content_model, content, carriers, name, qn):
     if getattr(node, 'kind', None) != 'field' or node.root != 'user':
         raise _cannot(name)
-    sql, _field = _user_expr(user_model, node.path, name, qn)
-    return sql
+    alias = None
+    if len(node.path) > 1:
+        alias = lambda index: 'hopu%d' % (index + 1)
+    try:
+        operand = field_operand(
+            user_model, node.path, ('alias', '{alias}'), qn, alias_at=alias,
+        )
+    except PermissionConditionError as exc:
+        raise _cannot(name) from exc
+    return operand.value_sql
 
 
 def _other_operand(node, user_model, content_model, content, carriers, name, qn,
@@ -821,21 +716,7 @@ def _contains_sql(node, user_model, content_model, content, carriers, name, qn,
         return None
     if getattr(left, 'kind', None) != 'field' or left.root != 'user':
         raise _cannot(name)
-    current = user_model
-    hops = []
-    field = None
-    for index, part in enumerate(left.path):
-        try:
-            field = current._meta.get_field(part)
-        except Exception as exc:
-            raise _cannot(name) from exc
-        if index == len(left.path) - 1:
-            break
-        try:
-            current = _follow(field)
-        except PermissionConditionError as exc:
-            raise _cannot(name) from exc
-        hops.append(field)
+    field, hops = _collection_field(user_model, left.path, _cannot(name))
     if hops:
         member = _other_operand(
             node.right, user_model, content_model, content, carriers, name, qn,
@@ -849,27 +730,14 @@ def _contains_sql(node, user_model, content_model, content, carriers, name, qn,
             return _column_equals(hops, field, member, (), qn).sql
         raise _cannot(name)
     if getattr(field, 'many_to_many', False):
-        forward, user_col, target_col = _m2m_columns(field)
-        through_model = forward.remote_field.through
-        user_fk = _fk_by_column(through_model, user_col, name)
-        far_fk = _fk_by_column(through_model, target_col, name)
         # The member is the related row's PK. A non-PK ``to_field`` is
-        # joined, not compared to that PK.
+        # joined, not compared to that PK. Local hops use ``hopm``.
         member = _other_operand(
             node.right, user_model, content_model, content, carriers, name, qn,
         )
-        probe = qn('hopm')
-        far_join, far = _far_membership(far_fk, probe, member, qn, 'hoppk')
-        return (
-            'EXISTS (SELECT 1 FROM %s AS %s%s '
-            'WHERE %s.%s = {alias}.%s AND %s)'
-            % (
-                qn(through_model._meta.db_table), probe, far_join,
-                probe, qn(user_fk.column),
-                qn(user_fk.target_field.column),
-                far,
-            )
-        )
+        return _m2m_contains(
+            field, (), member, (), qn, 'hopm', 'hoppk',
+        ).sql
     if getattr(field, 'concrete', False) and (
         getattr(field, 'many_to_one', False)
         or getattr(field, 'one_to_one', False)

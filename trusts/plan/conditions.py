@@ -89,6 +89,7 @@ from trusts.plan.grammar import (
 )
 from trusts.plan.identity import ModelIdentity
 from trusts.plan.rewrites import CallInput
+from trusts.plan.roots import WALK, lower
 from trusts.plan.trivalent import relation_hops, split_value_path
 from trusts.utils import parse_perm_code
 
@@ -752,26 +753,40 @@ def validate_expression(node, model, user_model=None):
     _validate_node(node, model, user_model)
 
 
-def _validate_node(node, model, user_model):
-    if _node(node, 'and', 'or'):
-        _validate_node(node.left, model, user_model)
-        _validate_node(node.right, model, user_model)
-        return
-    if _node(node, 'eq', 'ne', *ORDERED_KINDS):
-        _validate_node(node.left, model, user_model)
-        _validate_node(node.right, model, user_model)
-        require_lowerable_operand(node.left, model, user_model, reachable=False)
-        require_lowerable_operand(node.right, model, user_model, reachable=False)
-        check_comparison_types(node, model, user_model)
-        return
-    if _node(node, 'contains'):
-        _validate_contains(node, model, user_model)
-        return
-    if _node(node, 'bare'):
-        _validate_bare(node, model, user_model)
-        return
-    if _node(node, 'not', REACHABLE_KIND):
-        if node.kind == REACHABLE_KIND and _node(node.item, 'field'):
+class _Check(object):
+    """A validating root. The walk visits every node. Nothing is emitted."""
+
+    def ready(self, node):
+        return WALK
+
+    def open_or(self, node):
+        return self
+
+    def combine_and(self, left, right):
+        return None
+
+    def combine_or(self, left, right):
+        return None
+
+    def negate(self, value):
+        return None
+
+
+class _ExpressionCheck(_Check):
+    """Named-filter and user-expression paths and operand types."""
+
+    def __init__(self, model, user_model):
+        self.model = model
+        self.user_model = user_model
+
+    def boolean(self, node):
+        _validate_bare(node, self.model, self.user_model)
+
+    def contains(self, node):
+        _validate_contains(node, self.model, self.user_model)
+
+    def reachable(self, node):
+        if _node(node.item, 'field'):
             item = node.item
             if item.root == 'permission':
                 raise PermissionConditionError(
@@ -783,44 +798,60 @@ def _validate_node(node, model, user_model):
                     '%s() needs a relation. A root alone is not a path.'
                     % REACHABLE_NAME
                 )
-        _validate_node(node.item, model, user_model)
-        if node.kind == REACHABLE_KIND:
-            require_lowerable_operand(
-                node.item, model, user_model, reachable=True,
-            )
-        return
-    if _node(node, 'const'):
-        return
-    if _node(node, 'call'):
-        for arg in node.item:
-            _validate_node(arg, model, user_model)
-        for leaf in walk(node):
-            if leaf.kind == 'field':
-                require_lowerable_operand(
-                    leaf, model, user_model, reachable=False,
-                )
-        _reject_split_function(node)
-        return
-    if _node(node, 'field'):
-        if node.root == 'object':
-            resolve_field_path(model, node.path, ref_kind='object')
-        elif node.root == 'user':
-            if node.path:
-                resolve_field_path(
-                    user_model, node.path, ref_kind='principal',
-                )
-        elif node.root == 'permission':
-            # A string check only has the permission, its app label, and
-            # its codename. ``name`` and a longer path fail later on some
-            # checks and succeed on others, so registration rejects them.
-            if node.path not in ((), ('app_label',), ('codename',)):
-                raise PermissionConditionError(
-                    'Permission references cannot traverse attributes in V1.'
-                )
-        return
-    raise PermissionConditionError(
-        'Malformed permission condition node %r.' % (node,)
-    )
+        lower(node.item, self)
+        require_lowerable_operand(
+            node.item, self.model, self.user_model, reachable=True,
+        )
+
+    def compare(self, node):
+        lower(node.left, self)
+        lower(node.right, self)
+        require_lowerable_operand(
+            node.left, self.model, self.user_model, reachable=False,
+        )
+        require_lowerable_operand(
+            node.right, self.model, self.user_model, reachable=False,
+        )
+        check_comparison_types(node, self.model, self.user_model)
+
+    def leaf(self, node):
+        if _node(node, 'const'):
+            return
+        if _node(node, 'call'):
+            for arg in node.item:
+                lower(arg, self)
+            for item in walk(node):
+                if item.kind == 'field':
+                    require_lowerable_operand(
+                        item, self.model, self.user_model, reachable=False,
+                    )
+            _reject_split_function(node)
+            return
+        if _node(node, 'field'):
+            if node.root == 'object':
+                resolve_field_path(self.model, node.path, ref_kind='object')
+            elif node.root == 'user':
+                if node.path:
+                    resolve_field_path(
+                        self.user_model, node.path, ref_kind='principal',
+                    )
+            elif node.root == 'permission':
+                # A string check only has the permission, its app label,
+                # and its codename. ``name`` and a longer path fail later
+                # on some checks and succeed on others, so registration
+                # rejects them.
+                if node.path not in ((), ('app_label',), ('codename',)):
+                    raise PermissionConditionError(
+                        'Permission references cannot traverse attributes in V1.'
+                    )
+            return
+        raise PermissionConditionError(
+            'Malformed permission condition node %r.' % (node,)
+        )
+
+
+def _validate_node(node, model, user_model):
+    lower(node, _ExpressionCheck(model, user_model))
 
 
 def condition_model_key(model):
