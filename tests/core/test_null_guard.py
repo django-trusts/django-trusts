@@ -116,16 +116,15 @@ class PresentNullSqlTests(SimpleTestCase):
         self.assertNotIn('CASE', eq.sql)
         self.assertNotIn('IS NOT NULL', ne.sql)
 
-    def test_parenthesized_and_spaced_true_guards_are_the_same_constant(self):
+    def test_constant_true_guard_is_rejected(self):
         column = Operand('"t"."a"', (), None, (), False)
         sql = compare('eq', column, _none()).sql
         self.assertEqual(sql, '"t"."a" IS NULL')
         self.assertNotIn('1=1', sql)
-        # The marker is structural. A guard that merely says 1=1 stays.
         for guard in ('((1=1))', ' ( 1 = 1 ) ', '1=1', '(((1=1)))'):
-            raw = Operand('"t"."a"', (), guard, (), False)
-            kept = compare('eq', raw, _none()).sql
-            self.assertIn('CASE WHEN %s THEN' % guard, kept, guard)
+            with self.assertRaises(ValueError) as caught:
+                Operand('"t"."a"', (), guard, (), False)
+            self.assertIn('reached_sql=None', str(caught.exception), guard)
 
     def test_real_guard_stays_unknown_when_the_row_is_missing(self):
         missing = Operand(

@@ -42,6 +42,30 @@ class _Marked(object):
         self.runtime = runtime
 
 
+def _constant_true_guard(sql):
+    if not isinstance(sql, str):
+        return False
+    text = ''.join(sql.split())
+    while text.startswith('(') and text.endswith(')'):
+        depth = 0
+        wraps = True
+        for index, char in enumerate(text):
+            if char == '(':
+                depth += 1
+            elif char == ')':
+                depth -= 1
+                if depth < 0:
+                    wraps = False
+                    break
+            if depth == 0 and index != len(text) - 1:
+                wraps = False
+                break
+        if not wraps or depth != 0:
+            break
+        text = text[1:-1]
+    return text == '1=1'
+
+
 class Operand(object):
     """A value plus whether the row that holds it was joined.
 
@@ -63,10 +87,17 @@ class Operand(object):
                  literal_none=False, output_field=None, export_hint=None,
                  identity_sql=None, identity_params=(), identity_field=None,
                  instance_pk=False, target_key=None):
+        reached_params = tuple(reached_params)
+        if not reached_params and _constant_true_guard(reached_sql):
+            raise ValueError(
+                'A present row uses reached_sql=None. '
+                '_reached_text renders None as (1=1) where SQL needs a '
+                'predicate.'
+            )
         self.value_sql = value_sql
         self.value_params = tuple(value_params)
         self.reached_sql = reached_sql
-        self.reached_params = tuple(reached_params)
+        self.reached_params = reached_params
         self.literal_none = literal_none
         self.output_field = output_field
         self.export_hint = export_hint
