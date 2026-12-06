@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Matrix B: django-trusts 1.0.0rc1 + exact Zero candidate.
+"""Matrix B: django-trusts 1.1.0b1 + exact Zero candidate.
 
 Requires ZERO_CHECKOUT (django-trusts-zero at the exact Zero candidate
-``997274b70519ffd2874c9c7db1657d817ff98062``) and an
+``014014d40ae7925e5d106f5b1c24a8ac52270cf8``) and an
 installed pair.
 Django is configured here so the kernel tests.settings host is not used.
 """

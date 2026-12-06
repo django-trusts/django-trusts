@@ -15,7 +15,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-EXPECTED_VERSION = '1.0.0rc1'
+EXPECTED_VERSION = '1.1.0b1'
 
 
 def _callable_shape(part, get_args):

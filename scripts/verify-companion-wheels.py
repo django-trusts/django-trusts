@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Companion wheel isolation: django-trusts 1.0.0rc1 + exact Zero candidate.
+"""Companion wheel isolation: django-trusts 1.1.0b1 + exact Zero candidate.
 
 Proves Zero RECORD does not own trusts/__init__.py or trusts/apps.py,
 and that both companion layouts work:
@@ -29,7 +29,7 @@ from management_archive import ships_trusts_management
 
 ROOT = Path(__file__).resolve().parents[1]
 # Exact Zero candidate companion.
-ZERO_HEAD = '997274b70519ffd2874c9c7db1657d817ff98062'
+ZERO_HEAD = '014014d40ae7925e5d106f5b1c24a8ac52270cf8'
 FORBIDDEN_ZERO_PATHS = (
     'trusts/__init__.py',
     'trusts/apps.py',

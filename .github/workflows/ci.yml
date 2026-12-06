@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 env:
-  # django-trusts-zero #62. User-first permitted. #378 is repinned after #379 lands.
-  COMPANION_ZERO_SHA: 997274b70519ffd2874c9c7db1657d817ff98062
-  # django-trusts-gh-permissions #62. User-first permitted.
-  COMPANION_GH_SHA: 39e8af7903d43544f83516b4e91efece4dff3543
+  # django-trusts-zero #62 (014014d40ae7925e5d106f5b1c24a8ac52270cf8), pinned to django-trusts dev ba3f927.
+  COMPANION_ZERO_SHA: 014014d40ae7925e5d106f5b1c24a8ac52270cf8
+  # gh-permissions dev after #58.
+  COMPANION_GH_SHA: 41cd5626da2db5bfa79a6dfe8ef4ba79e2da34b2
 
 jobs:
   tests:
