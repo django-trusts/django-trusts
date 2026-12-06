@@ -28,7 +28,7 @@ from tests.myapp.settings import AUTHENTICATION_BACKENDS, INSTALLED_APPS
 from tests.myapp.views import edit_document
 from trusts.apps import TrustsConfigMixin
 from trusts.backends import TrustModelBackendMixin
-from trusts.models import AuthorizedQuerySet
+from trusts.models import PermittedQuerySet
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,11 +124,11 @@ class ReadmeExampleAuthorizationTest(TestCase):
                 self.alice, 'myapp.change_document', self.document,
             ),
         )
-        qs = Document.objects.authorized(self.alice, self.change_permission)
-        self.assertIsInstance(qs, AuthorizedQuerySet)
+        qs = Document.objects.permitted(self.alice, self.change_permission)
+        self.assertIsInstance(qs, PermittedQuerySet)
         self.assertEqual(set(qs.values_list('pk', flat=True)), {self.document.pk})
         self.assertFalse(
-            Document.objects.authorized(self.bob, self.change_permission).exists()
+            Document.objects.permitted(self.bob, self.change_permission).exists()
         )
 
     def test_documented_non_confidential_builder_overlays_the_grant(self):
@@ -156,7 +156,7 @@ class ReadmeExampleAuthorizationTest(TestCase):
         with self.assertNumQueries(0):
             owner.ready()
 
-    def test_authorization_required_uses_the_same_permission(self):
+    def test_permission_required_uses_the_same_permission(self):
         allowed = edit_document(_request(self.alice), pk=self.document.pk)
         self.assertEqual(allowed, 'ok')
         with self.assertRaises(PermissionDenied):

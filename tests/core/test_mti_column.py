@@ -16,7 +16,7 @@ from tests.support import compiler, published_class_catalog
 from trusts.backends import TrustModelBackendMixin
 from trusts.models import PermittedQuerySet, PermittedUsersMixin
 from trusts.plan.grammar import Tree
-from trusts.plan.trivalent import field_operand, grant_q, reachable_operand
+from trusts.plan.trivalent import field_operand, permission_q, reachable_operand
 from trusts.plan.via import _user_expr
 
 
@@ -142,7 +142,7 @@ class InheritedColumnTests(TransactionTestCase):
                 right=Tree('const', value='kept'),
             )
             return set(model.objects.filter(
-                grant_q(node, {'object': ('alias', model, ())}),
+                permission_q(node, {'object': ('alias', model, ())}),
             ).values_list('pk', flat=True))
 
         self.assertEqual(selected(Piece, ('pname',)), {kept.pk})
@@ -311,7 +311,7 @@ class InheritedColumnTests(TransactionTestCase):
                     with self.subTest(model=model.__name__, who=person.username, pk=obj.pk):
                         has = person.has_perm(filtered, obj)
                         permitted = obj.pk in set(model.objects.permitted(
-                            code, person, conditions=('kept',),
+                            person, code, conditions=('kept',),
                         ).values_list('pk', flat=True))
                         reached = obj.get_permitted_users(filtered).filter(
                             pk=person.pk,

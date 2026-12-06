@@ -1,11 +1,11 @@
-"""#201 / #189 B2: authorization_required fail-closed boundaries.
+"""#201 / #189 B2: permission_required fail-closed boundaries.
 
-Public ``authorization_required`` declaration, readiness/preflight, and
+Public ``permission_required`` declaration, readiness/preflight, and
 supported-path bounds only. Does not restore legacy request decorators,
-patch ``granted`` / ``_authorization_grant_q`` / compiler internals, or
+patch ``permission_q`` / ``matching_q`` / compiler internals, or
 assert private registry/IR shape.
 
-``granted_q is None`` after a complete auth-Permission preflight is
+``permission_q is None`` after a complete auth-Permission preflight is
 deferred: ``PlanQueryCompiler.complete_exists`` and
 ``_plan_is_auth_permission`` share the records gate, so that 403/404
 split is not produced by a documented public configuration without a
@@ -29,7 +29,7 @@ from tests.myapp.models import Document, DocumentGrant
 from tests.support import unbound_named_filters
 
 from trusts.errors import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 
 
 PERM = 'myapp.change_document'
@@ -110,10 +110,10 @@ django.setup()
 from django.core.checks import run_checks
 from tests.myapp.models import Document
 from trusts.errors import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 
 try:
-    authorization_required(
+    permission_required(
         Document, 'myapp.change_document', ('partial_201', ''),
     )
 except TrustsConfigurationError:
@@ -141,7 +141,7 @@ from django.db import connection
 from django.http import Http404, HttpRequest
 from tests.myapp.models import Document
 from trusts.errors import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.decorators import permission_required
 
 class _Principal(object):
     def __init__(self, *, superuser=False):
@@ -150,7 +150,7 @@ class _Principal(object):
         self.is_anonymous = False
         self.is_authenticated = True
 
-@authorization_required(Document, 'myapp.change_document', ('missing_201',))
+@permission_required(Document, 'myapp.change_document', ('missing_201',))
 def _missing(request, pk):
     return 'no'
 
@@ -179,32 +179,32 @@ print('missing-name-denied-ok')
 """
 
 
-class AuthorizationRequiredDeclarationTest(TestCase):
+class PermissionRequiredDeclarationTest(TestCase):
     def test_declaration_rejects_invalid_permission_and_names_at_zero_sql(self):
         with self.assertNumQueries(0):
             with self.assertRaises(TypeError) as ctx:
-                authorization_required(Document, None)
+                permission_required(Document, None)
             self.assertIn('app_label.codename', str(ctx.exception))
             with self.assertRaises(TypeError):
-                authorization_required(Document, 123)
+                permission_required(Document, 123)
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                authorization_required(Document, '.change_document')
+                permission_required(Document, '.change_document')
             self.assertIn('app_label.codename', str(ctx.exception))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, 'myapp.')
+                permission_required(Document, 'myapp.')
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, '.')
+                permission_required(Document, '.')
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                authorization_required(Document, PERM, ('',))
+                permission_required(Document, PERM, ('',))
             self.assertIn('malformed', str(ctx.exception))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, PERM, (' padded ',))
+                permission_required(Document, PERM, (' padded ',))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, PERM, ('has:colon',))
+                permission_required(Document, PERM, ('has:colon',))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, PERM, (None,))
+                permission_required(Document, PERM, (None,))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(
+                permission_required(
                     Document, PERM, ('non_confidential', ' bad'),
                 )
 
@@ -217,13 +217,13 @@ class AuthorizationRequiredDeclarationTest(TestCase):
         self.assertIn('missing-name-denied-ok', stdout)
 
 
-class AuthorizationRequiredPopulateReadinessTest(SimpleTestCase):
+class PermissionRequiredPopulateReadinessTest(SimpleTestCase):
     def test_populate_window_fails_closed_at_zero_sql(self):
         stdout = _run_isolated(_NOT_READY_POPULATE_SOURCE)
         self.assertIn('not-ready-populate-ok', stdout)
 
 
-class AuthorizationRequiredReadinessPreflightTest(
+class PermissionRequiredReadinessPreflightTest(
     KernelHostRequiredMixin, TestCase,
 ):
     def setUp(self):
@@ -247,7 +247,7 @@ class AuthorizationRequiredReadinessPreflightTest(
         )
 
     def test_unbound_selected_name_denies_without_raising(self):
-        @authorization_required(Document, PERM, ('non_confidential',))
+        @permission_required(Document, PERM, ('non_confidential',))
         def _filtered(request, pk):
             return 'ok'
 
@@ -268,11 +268,11 @@ class AuthorizationRequiredReadinessPreflightTest(
     def test_supported_grant_stays_one_sql_and_conditions_do_not_create_grants(
         self,
     ):
-        @authorization_required(Document, PERM)
+        @permission_required(Document, PERM)
         def _edit(request, pk):
             return 'ok'
 
-        @authorization_required(Document, PERM, ('non_confidential',))
+        @permission_required(Document, PERM, ('non_confidential',))
         def _filtered(request, pk):
             return 'ok'
 

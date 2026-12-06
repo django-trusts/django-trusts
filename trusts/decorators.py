@@ -76,7 +76,7 @@ def filter_by_permitted_content(queryset, user, permission, *, content,
     return reduce(lambda left, right: left | right, parts)
 
 
-def authorization_required(model, permission, conditions=(), backend=None,
+def permission_required(model, permission, conditions=(), backend=None,
                            **skip_flags):
     """Trusts-only view guard: explicit model, pk URL kwarg, optional names.
 
@@ -88,15 +88,15 @@ def authorization_required(model, permission, conditions=(), backend=None,
     an empty queryset and does not raise. Denial when no backend
     returns a row is ``PermissionDenied`` when the row exists and
     ``Http404`` when it does not. ``backend`` is one dotted path.
-    Does not use ``user.has_perm`` or
-    the legacy
-    ``permission_required`` / ``P`` / ``K`` / ``G`` / ``O`` surface.
+    Does not use ``user.has_perm`` or the legacy Zero request decorator
+    ``permission_required(perm, **fieldlookups)`` / ``P`` / ``K`` / ``G`` /
+    ``O``.
     Django's object-level ``user.has_perm`` OR across authentication
     backends is a different layer.
 
     An active superuser is allowed only when a registered user override
     passes, or when an ordinary grant does. ``skip_<name>`` keywords
-    are forwarded to that same inquiry. ``skip_<override>`` turns off
+    are forwarded to that same check. ``skip_<override>`` turns off
     the override parameter and leaves ordinary grants in place.
 
     ``PermittedQuerySet.permitted`` uses the same permission codec. It
@@ -105,10 +105,10 @@ def authorization_required(model, permission, conditions=(), backend=None,
     """
     if not isinstance(model, type) or not issubclass(model, Model):
         raise TypeError(
-            'authorization_required model must be a Django model class, '
+            'permission_required model must be a Django model class, '
             'not %r.' % (model,))
     _guard_permission(model, permission)
-    conditions = guard_conditions(conditions, api='authorization_required')
+    conditions = guard_conditions(conditions, api='permission_required')
 
     def decorator(view_func):
         @wraps(view_func)
@@ -122,10 +122,10 @@ def authorization_required(model, permission, conditions=(), backend=None,
 
 
 def _guard_permission(model, permission):
-    app_label, codename = guard_permission_string(permission, api='authorization_required')
+    app_label, codename = guard_permission_string(permission, api='permission_required')
     if app_label.lower() != model._meta.app_label.lower():
         raise TrustsConfigurationError(
-            'authorization_required permission app_label %r does not match model %s.'
+            'permission_required permission app_label %r does not match model %s.'
             % (app_label, model._meta.label))
     return app_label, codename
 
@@ -154,7 +154,7 @@ def _authorize_candidate(request, view_kwargs, model, permission, conditions,
     pk = _coerce_pk(model, view_kwargs.get('pk'))
     if not django_apps.ready:
         raise TrustsConfigurationError(
-            'authorization_required cannot authorize before Django apps '
+            'permission_required cannot authorize before Django apps '
             'are ready.')
     candidates = model._default_manager.filter(pk=pk)
     for item in trusts_backends(backend):

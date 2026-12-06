@@ -26,7 +26,7 @@ from trusts.utils import parse_perm_code
 from trusts.plan.contents import _as_q
 from trusts.plan.relations import _bound_permission_identity, bind_checked_user
 from trusts.plan.grammar import Tree
-from trusts.plan.trivalent import grant_q, has_contains, identity_lookup
+from trusts.plan.trivalent import permission_q, has_contains, identity_lookup
 
 
 def _reverse_checked(plan, exists, user_model, permission, content, values,
@@ -58,7 +58,7 @@ def _plan_user_model(plan, content):
     )
     if len(models) != 1:
         raise TrustsConfigurationError(
-            'Reverse permission inquiry for %s requires one registered '
+            'Reverse permission query for %s requires one registered '
             'candidate user model.' % content._meta.label
         )
     return models.pop()
@@ -113,7 +113,7 @@ def _named_filter_q(named_filters, content, code, singular, user_model):
     """User-queryset ``Q``, ``True``, or ``None`` (fail closed).
 
     ``named_filters`` maps ``(model label, code)`` to ``(model, tree)``.
-    ``None`` means this catalog grants nobody for this condition, matching
+    ``None`` means this catalog permits nobody for this condition, matching
     a singular object check that returns false. Object-side fields are a
     subquery on the saved row. Construction does not query.
     """
@@ -136,7 +136,7 @@ def _reverse_bindings(content, singular, user_model):
 
 def _condition_outcome(expr, content, singular, user_model):
     if isinstance(expr, Tree) and not has_contains(expr):
-        return grant_q(
+        return permission_q(
             expr, _reverse_bindings(content, singular, user_model),
         )
     if isinstance(expr, Tree) and expr.kind == 'and':
@@ -152,7 +152,7 @@ def _condition_outcome(expr, content, singular, user_model):
     if isinstance(expr, Tree) and expr.kind == 'contains':
         return _contains_outcome(expr, content, singular, user_model)
     raise TrustsConfigurationError(
-        'Reverse permission inquiry cannot compile permission condition %r.'
+        'Reverse permission query cannot compile permission condition %r.'
         % (expr,)
     )
 
@@ -199,7 +199,7 @@ def _contains_outcome(expr, content, singular, user_model):
         return contains_q(lookup, pk)
     if left.root != 'object':
         raise TrustsConfigurationError(
-            'Reverse permission inquiry cannot compile permission condition '
+            'Reverse permission query cannot compile permission condition '
             'node %r.' % (left,)
         )
     lookup = pk_membership_lookup(
@@ -228,7 +228,7 @@ def _side_value(node, content, singular, user_model):
     kind, value = _condition_side(node, content, singular, user_model)
     if kind == 'user' or kind == 'object':
         raise TrustsConfigurationError(
-            'Reverse permission inquiry cannot compile permission condition '
+            'Reverse permission query cannot compile permission condition '
             'node %r.' % (node,)
         )
     return value
@@ -260,7 +260,7 @@ def _condition_side(node, content, singular, user_model):
     if _is_field(node, 'user'):
         return ('user', _user_lookup(user_model, node.path))
     raise TrustsConfigurationError(
-        'Reverse permission inquiry cannot compile permission condition '
+        'Reverse permission query cannot compile permission condition '
         'node %r.' % (node,)
     )
 
@@ -298,7 +298,7 @@ def _concrete_field(model, name):
 
 
 def assert_persisted_principal(model):
-    """Require the reverse-user boolean columns this inquiry compiles."""
+    """Require the reverse-user boolean columns this check compiles."""
     for name in ('is_anonymous', 'is_authenticated', 'is_active'):
         _principal_presence(model, name)
 
@@ -315,7 +315,7 @@ def _principal_presence(model, name):
     if field is not None:
         if field.get_internal_type() != 'BooleanField':
             raise TrustsConfigurationError(
-                'Reverse permission inquiry needs %s.%s as a concrete '
+                'Reverse permission query needs %s.%s as a concrete '
                 'BooleanField.' % (model._meta.label, name)
             )
         return 'field'

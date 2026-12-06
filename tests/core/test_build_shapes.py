@@ -632,7 +632,7 @@ class CatalogFromShapeTest(TransactionTestCase):
             self.assertTrue(catalog.has_perm(holder, code, payload))
             self.assertFalse(catalog.has_perm(outsider, code, payload))
             self.assertEqual(
-                set(catalog.filter_authorized(
+                set(catalog.filter_permitted(
                     Payload.objects.all(), holder, read,
                 ).values_list('pk', flat=True)),
                 {payload.pk},
@@ -658,7 +658,7 @@ class CatalogFromShapeTest(TransactionTestCase):
                 plans=_shape_plans((), User),
             )
             self.assertFalse(empty.has_perm(holder, code, payload))
-            self.assertFalse(empty.filter_authorized(
+            self.assertFalse(empty.filter_permitted(
                 Payload.objects.all(), holder, read,
             ).exists())
             self.assertEqual(list(empty.permitted_users(payload, read)), [])

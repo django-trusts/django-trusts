@@ -1,7 +1,7 @@
 """Permitted content agrees with the forward and reverse checks (#282).
 
 ``filter_by_permitted_content`` follows the same ``along=`` walk and the
-same one-level delegation as ``filter_authorized`` and
+same one-level delegation as ``filter_permitted`` and
 ``get_permitted_users``. A prefix at the bound is listed. One step past
 the bound is not. A cycle stays inside the bound. A delegate is listed
 only where the delegation and the sponsor's ordinary permission both
@@ -20,13 +20,13 @@ from django.test.utils import CaptureQueriesContext, isolate_apps
 
 from tests.core.test_issue282 import _handle, _listed, _permission, _tables
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content as filter_by_permitted_content,
     built_catalog,
 )
 from trusts.errors import TrustsConfigurationError
-from trusts.decorators import authorization_required
-from trusts.models import AuthorizedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
+from trusts.decorators import permission_required
+from trusts.models import PermittedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin
 
 
 def _request(user):
@@ -71,7 +71,7 @@ def _assert_lock_matches_executed(test, handle, prefix_model, content_model):
     statement Django compiled.
     """
     document = yaml.safe_load(
-        render_configured_policy(handle),
+        render_configured_lockfile(handle),
     )
     test.assertEqual(document['schema_version'], 1)
     content = document['backends'][0]['contents'][0]
@@ -216,7 +216,7 @@ class PermittedContentAlongAgreementTest(TransactionTestCase):
                skip_is_active=False):
         sheets = list(self.Sheet.objects.all())
         with _listed(handle):
-            authorized = set(built_catalog(handle).filter_authorized(
+            authorized = set(built_catalog(handle).filter_permitted(
                 self.Sheet.objects.all(), user, permission,
                 skip_is_active=skip_is_active,
             ).values_list('pk', flat=True))
@@ -321,7 +321,7 @@ class PermittedContentAlongAgreementTest(TransactionTestCase):
                 user=self.alice, folder=root, permission=change,
             )
             with _listed(handle):
-                authorized = set(built_catalog(handle).filter_authorized(
+                authorized = set(built_catalog(handle).filter_permitted(
                     Payload.objects.all(), self.alice, change,
                 ).values_list('pk', flat=True))
             self.assertEqual(
@@ -420,7 +420,7 @@ class PermittedContentAlongAgreementTest(TransactionTestCase):
                 user=self.alice, office=office, permission=change,
             )
             with _listed(handle):
-                authorized = set(built_catalog(handle).filter_authorized(
+                authorized = set(built_catalog(handle).filter_permitted(
                     AncSheet.objects.all(), self.alice, change,
                 ).values_list('pk', flat=True))
             self.assertEqual(
@@ -561,7 +561,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
 
     def _agree_user(self, handle, user, allowed_cabinets, *, skip_is_active=False):
         with _listed(handle):
-            authorized = set(AuthorizedQuerySet(self.Sheet).authorized(
+            authorized = set(PermittedQuerySet(self.Sheet).permitted(
                 user, self.change, skip_is_active=skip_is_active,
             ).values_list('pk', flat=True))
             for cabinet in (self.root, self.child, self.past, self.beyond):
@@ -732,7 +732,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
             )
             with _listed(handle):
                 with self.assertRaises(TrustsConfigurationError):
-                    AuthorizedQuerySet(Attachment).authorized(
+                    PermittedQuerySet(Attachment).permitted(
                         self.delegate, change,
                     )
                 with self.assertRaises(TrustsConfigurationError):
@@ -858,7 +858,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
                 delegate=self.delegate, sponsor=self.sponsor, office=office,
             )
             with _listed(handle):
-                authorized = set(AuthorizedQuerySet(AncSheet).authorized(
+                authorized = set(PermittedQuerySet(AncSheet).permitted(
                     self.delegate, change,
                 ).values_list('pk', flat=True))
             self.assertEqual(authorized, {sheets[root.pk].pk})
@@ -977,7 +977,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
                 delegate=self.delegate, sponsor=self.sponsor, office=office,
             )
             with _listed(handle):
-                authorized = set(AuthorizedQuerySet(WalkSheet).authorized(
+                authorized = set(PermittedQuerySet(WalkSheet).permitted(
                     self.delegate, change,
                 ).values_list('pk', flat=True))
                 permitted = set(sheets[root.pk].get_permitted_users(
@@ -1012,7 +1012,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
                 along=('office__cabinets__parent', 1),
             )
             with _listed(both):
-                both_sheets = set(AuthorizedQuerySet(WalkSheet).authorized(
+                both_sheets = set(PermittedQuerySet(WalkSheet).permitted(
                     self.delegate, change,
                 ).values_list('pk', flat=True))
             self.assertEqual(
@@ -1115,7 +1115,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
             )
             with _listed(handle):
                 with self.assertRaises(TrustsConfigurationError):
-                    list(AuthorizedQuerySet(Payload).authorized(
+                    list(PermittedQuerySet(Payload).permitted(
                         self.delegate, change,
                     ))
             for model in (Folder, Row):
@@ -1141,7 +1141,7 @@ class DelegatedPermittedContentAgreementTest(TransactionTestCase):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class AlongSurfaceAgreementTest(TransactionTestCase):
-    """``permissions_for``, ``authorization_required``, and Trust content.
+    """``permissions_for``, ``permission_required``, and Trust content.
 
     The protected object is a Trust. ``along=`` walks ``parent`` with
     bound 1, so the child trust is permitted and the trust past that
@@ -1152,7 +1152,7 @@ class AlongSurfaceAgreementTest(TransactionTestCase):
         super().setUp()
         self.User = get_user_model()
 
-        class TrustQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TrustQuerySet(PermittedQuerySet):
             pass
 
         class Trust(PermittedUsersMixin, models.Model):
@@ -1219,8 +1219,8 @@ class AlongSurfaceAgreementTest(TransactionTestCase):
             [],
         )
 
-    def test_authorization_required_respects_the_bound(self):
-        @authorization_required(self.Trust, self.code)
+    def test_permission_required_respects_the_bound(self):
+        @permission_required(self.Trust, self.code)
         def view(request, pk):
             return 'ok'
 
@@ -1232,7 +1232,7 @@ class AlongSurfaceAgreementTest(TransactionTestCase):
                 view(_request(self.alice), pk=self.past.pk)
 
     def test_trust_content_follows_along(self):
-        found = set(built_catalog(self.handle).filter_authorized(
+        found = set(built_catalog(self.handle).filter_permitted(
             self.Trust.objects.all(), self.alice, self.change,
         ).values_list('pk', flat=True))
         self.assertEqual(found, {self.root.pk, self.child.pk})

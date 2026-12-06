@@ -22,17 +22,17 @@ from tests.support import (
     built_catalog,
     compiler,
     published_class_catalog,
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content,
 )
 from trusts.backends import TrustModelBackendMixin
 from trusts.plan import rewrites as bind_once_module
 from trusts.compile.graph import Along, Ref
-from trusts.decorators import authorization_required, filter_by_permitted_content
+from trusts.decorators import permission_required, filter_by_permitted_content
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.functions import Reachable
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersManagerMixin,
     PermittedUsersMixin,
@@ -518,7 +518,7 @@ class ViaRegistrationTest(SimpleTestCase):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class ViaWalkTest(TransactionTestCase):
-    """The six inquiries agree on one group walk."""
+    """The six checks agree on one group walk."""
 
     def setUp(self):
         super().setUp()
@@ -544,7 +544,7 @@ class ViaWalkTest(TransactionTestCase):
         if not hasattr(members, 'm2m_field_name'):
             members.contribute_to_related_class(User, members.remote_field)
 
-        class JobQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class JobQuerySet(PermittedQuerySet):
             pass
 
         class Job(PermittedUsersMixin, models.Model):
@@ -639,9 +639,9 @@ class ViaWalkTest(TransactionTestCase):
         catalog = built_catalog(handle)
         with _listed(handle):
             permitted = set(self.Job.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('name', flat=True))
-            authorized = set(self.Job.objects.authorized(
+            authorized = set(self.Job.objects.permitted(
                 user, self.change,
             ).values_list('name', flat=True))
             held = set()
@@ -724,7 +724,7 @@ class ViaWalkTest(TransactionTestCase):
 
     def test_lockfile_records_the_bound(self):
         handle = self._open('lock', ('team__subgroups', 4))
-        text = render_configured_policy(handle).decode()
+        text = render_configured_lockfile(handle).decode()
         self.assertIn('$via_bound', text)
         self.assertIn('via:', text)
         self.assertIn('__via_team__subgroups_C_4', text)
@@ -753,7 +753,7 @@ class ViaDelegationTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_org'
 
-        class DeskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class DeskQuerySet(PermittedQuerySet):
             pass
 
         class Desk(PermittedUsersMixin, models.Model):
@@ -830,7 +830,7 @@ class ViaDelegationTest(TransactionTestCase):
         catalog = built_catalog(handle)
         with _listed(handle):
             permitted = set(self.Desk.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('name', flat=True))
             has = user.has_perm(self.code, self.desk)
             held = self.code in user.get_all_permissions(self.desk)
@@ -838,7 +838,7 @@ class ViaDelegationTest(TransactionTestCase):
             reached = self.desk.get_permitted_users(
                 self.change,
             ).filter(pk=user.pk).exists()
-            authorized = set(self.Desk.objects.authorized(
+            authorized = set(self.Desk.objects.permitted(
                 user, self.change,
             ).values_list('name', flat=True))
         orgs = set(scoped_permitted_content(
@@ -981,7 +981,7 @@ def _chain_models(table, job_name):
     if not hasattr(members, 'm2m_field_name'):
         members.contribute_to_related_class(User, members.remote_field)
 
-    class JobQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+    class JobQuerySet(PermittedQuerySet):
         pass
 
     class Job(PermittedUsersMixin, models.Model):
@@ -1013,16 +1013,16 @@ def _chain_models(table, job_name):
 
 
 class _AgreementMixin(object):
-    """Six inquiries, and ``authorized``, name the same jobs."""
+    """Six checks, and ``authorized``, name the same jobs."""
 
     def _held(self, handle, user):
         jobs = list(self.Job.objects.all())
         catalog = built_catalog(handle)
         with _listed(handle):
             permitted = set(self.Job.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('name', flat=True))
-            authorized = set(self.Job.objects.authorized(
+            authorized = set(self.Job.objects.permitted(
                 user, self.change,
             ).values_list('name', flat=True))
             held, holders, grouped, complete = set(), set(), set(), set()
@@ -1290,7 +1290,7 @@ class ViaUserStopTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_stop_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -1382,9 +1382,9 @@ class ViaUserStopTest(TransactionTestCase):
         backend = _ViaBackend()
         with _listed(handle):
             permitted = set(self.Task.objects.permitted(
-                self.code, user, **flags,
+                user, self.code, **flags,
             ).values_list('name', flat=True))
-            authorized = set(self.Task.objects.authorized(
+            authorized = set(self.Task.objects.permitted(
                 user, self.change, **flags,
             ).values_list('name', flat=True))
             if skip:
@@ -1669,7 +1669,7 @@ class ViaHopFilterTest(TransactionTestCase):
         eve.via_manager = dee
         eve.save()
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -1745,7 +1745,7 @@ class ViaHopFilterTest(TransactionTestCase):
         with _listed(handle):
             permitted = self.task.name in set(
                 self.Task.objects.permitted(
-                    self.code, user, conditions=conditions,
+                    user, self.code, conditions=conditions,
                 ).values_list('name', flat=True)
             )
             has = user.has_perm(code, self.task)
@@ -1755,7 +1755,7 @@ class ViaHopFilterTest(TransactionTestCase):
             complete = self.code in user.get_all_permissions(self.task)
             grouped = self.code in user.get_group_permissions(self.task)
             authorized = self.task.name in set(
-                self.Task.objects.authorized(
+                self.Task.objects.permitted(
                     user, self.change,
                 ).values_list('name', flat=True)
             )
@@ -2360,7 +2360,7 @@ class ViaHopFilterTest(TransactionTestCase):
     def test_permission_name_is_rejected_when_the_filter_is_stored(self):
         """``permission.name`` is not a V1 permission reference.
 
-        A string inquiry cannot read that column, so the filter is not
+        A string check cannot read that column, so the filter is not
         stored for a later query to reject.
         """
         self._activate()
@@ -2457,7 +2457,7 @@ class ViaHopFilterTest(TransactionTestCase):
             has = user.has_perm(self.code, self.task)
             permitted = self.task.name in set(
                 self.Task.objects.permitted(
-                    self.code, user,
+                    user, self.code,
                 ).values_list('name', flat=True)
             )
         return has, permitted
@@ -2495,7 +2495,7 @@ class ViaPermissionTerminalTest(TransactionTestCase):
         self.ben.via_manager = self.ada
         self.ben.save()
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -2613,7 +2613,7 @@ class ViaPermissionTerminalTest(TransactionTestCase):
             has = user.has_perm('%s:kept' % code, self.task)
             permitted = self.task.name in set(
                 self.Task.objects.permitted(
-                    code, user, conditions=('kept',),
+                    user, code, conditions=('kept',),
                 ).values_list('name', flat=True)
             )
         self.assertEqual(has, permitted)
@@ -2816,7 +2816,7 @@ class ViaForeignKeyTargetTest(TransactionTestCase):
             models.ManyToManyField(User, through=Membership, related_name='+'),
         )
 
-        class JobQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class JobQuerySet(PermittedQuerySet):
             pass
 
         class Job(PermittedUsersMixin, models.Model):
@@ -3045,8 +3045,8 @@ class ViaForeignKeyTargetTest(TransactionTestCase):
             )
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
-class ViaInquiryParityTest(TransactionTestCase):
-    """The six inquiries agree on an ordinary group registration."""
+class ViaCheckParityTest(TransactionTestCase):
+    """The six checks agree on an ordinary group registration."""
 
     def setUp(self):
         super().setUp()
@@ -3060,7 +3060,7 @@ class ViaInquiryParityTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_parity_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -3124,7 +3124,7 @@ class ViaInquiryParityTest(TransactionTestCase):
         with _listed(self.handle):
             permitted = task.name in set(
                 self.Task.objects.permitted(
-                    self.code, user,
+                    user, self.code,
                 ).values_list('name', flat=True)
             )
             has = user.has_perm(self.code, task)
@@ -3132,7 +3132,7 @@ class ViaInquiryParityTest(TransactionTestCase):
                 pk=user.pk,
             ).exists()
 
-            @authorization_required(self.Task, self.code)
+            @permission_required(self.Task, self.code)
             def view(request, pk):
                 return 'ok'
 
@@ -3158,10 +3158,10 @@ class ViaInquiryParityTest(TransactionTestCase):
             'get_permitted_users': reached,
             'filter_by_permitted_content': folders,
             'common_permissions': listed,
-            'authorization_required': guarded,
+            'permission_required': guarded,
         }
 
-    def test_six_inquiries_agree(self):
+    def test_six_checks_agree(self):
         expected = {'ada': True, 'ben': False, 'cy': False, 'dee': True}
         for name, allowed in expected.items():
             with self.subTest(user=name):
@@ -3182,7 +3182,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
 
     An office stored on the grant stays listed when the matching sheet
     hangs off a cabinet in another office. ``get_all_permissions``
-    still returns the codename: that inquiry does not take
+    still returns the codename: that check does not take
     ``conditions``.
     """
 
@@ -3201,7 +3201,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_filter_cabinet'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -3266,7 +3266,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
     def _listed(self, user, conditions=()):
         with _listed(self.handle):
             sheets = set(self.Sheet.objects.permitted(
-                self.code, user, conditions=conditions,
+                user, self.code, conditions=conditions,
             ).values_list('pk', flat=True))
             cabinets = set(filter_by_permitted_content(
                 self.Cabinet.objects.all(), user, self.change,
@@ -3320,7 +3320,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_filter_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(models.Model):
@@ -3372,13 +3372,13 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
             expected = {ada: True, ben: False, cy: False}
             with _listed(handle):
                 plain = set(Task.objects.permitted(
-                    code, ben,
+                    ben, code,
                 ).values_list('pk', flat=True))
                 self.assertTrue(plain)
                 for user, allowed in expected.items():
                     with self.subTest(user=user.username):
                         permitted = set(Task.objects.permitted(
-                            code, user, conditions=('kept',),
+                            user, code, conditions=('kept',),
                         ).values_list('folder_id', flat=True))
                         folders = set(filter_by_permitted_content(
                             Folder.objects.all(), user, change,
@@ -3405,7 +3405,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_filter_tf_node'
 
-        class DocQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class DocQuerySet(PermittedQuerySet):
             pass
 
         class Doc(models.Model):
@@ -3462,7 +3462,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
             )
             with _listed(handle):
                 docs = set(Doc.objects.permitted(
-                    code, self.alice, conditions=('titled',),
+                    self.alice, code, conditions=('titled',),
                 ).values_list('pk', flat=True))
                 nodes = set(filter_by_permitted_content(
                     Node.objects.all(), self.alice, change,
@@ -3494,7 +3494,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_filter_anc_cabinet'
 
-        class AncQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class AncQuerySet(PermittedQuerySet):
             pass
 
         class AncSheet(models.Model):
@@ -3558,7 +3558,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
             )
             with _listed(handle):
                 sheets = set(AncSheet.objects.permitted(
-                    code, self.alice, conditions=('titled',),
+                    self.alice, code, conditions=('titled',),
                 ).values_list('pk', flat=True))
                 offices = set(filter_by_permitted_content(
                     Office.objects.all(), self.alice, change,
@@ -3614,7 +3614,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 )
                 with _listed(delegated):
                     delegated_sheets = set(AncSheet.objects.permitted(
-                        code, delegate, conditions=('titled',),
+                        delegate, code, conditions=('titled',),
                     ).values_list('pk', flat=True))
                     delegated_offices = set(filter_by_permitted_content(
                         Office.objects.all(), delegate, change,
@@ -3656,7 +3656,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_filter_both_node'
 
-        class DocQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class DocQuerySet(PermittedQuerySet):
             pass
 
         class Doc(models.Model):
@@ -3756,7 +3756,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 for name, sheets in expected.items():
                     with self.subTest(sheet=name):
                         permitted = set(Doc.objects.permitted(
-                            code, delegate, conditions=(name,),
+                            delegate, code, conditions=(name,),
                         ).values_list('pk', flat=True))
                         offices = set(filter_by_permitted_content(
                             Office.objects.all(), delegate, change,
@@ -3782,7 +3782,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_filter_box'
 
-        class PageQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class PageQuerySet(PermittedQuerySet):
             pass
 
         class Page(models.Model):
@@ -3858,7 +3858,7 @@ class ViaPermittedContentFilterTest(TransactionTestCase):
             )
             with _listed(handle):
                 pages = set(Page.objects.permitted(
-                    code, delegate, conditions=('titled',),
+                    delegate, code, conditions=('titled',),
                 ).values_list('pk', flat=True))
                 boxes = set(filter_by_permitted_content(
                     Box.objects.all(), delegate, change,
@@ -3921,7 +3921,7 @@ class SavedObjectPathTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_path_badge'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -4052,7 +4052,7 @@ class SavedObjectPathTest(TransactionTestCase):
         with _listed(handle):
             has = user.has_perm(code, sheet)
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user, conditions=('marked',),
+                user, self.code, conditions=('marked',),
             ).values_list('pk', flat=True))
             reached = set(sheet.get_permitted_users(code).values_list(
                 'pk', flat=True,
@@ -4063,7 +4063,7 @@ class SavedObjectPathTest(TransactionTestCase):
             ).values_list('pk', flat=True))
         return has, permitted, reached, desks
 
-    def test_saved_path_agrees_across_inquiries(self):
+    def test_saved_path_agrees_across_checks(self):
         desk_unit = (
             lambda user, permission, content: user.unit == content.desk.unit
         )
@@ -4118,7 +4118,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
 
     Grant and content primary keys do not match, and a decoy content
     row uses the first grant's primary key. Two grants reach one sheet.
-    Forward and inverse inquiries agree. ``get_all_permissions`` follows
+    Forward and inverse checks agree. ``get_all_permissions`` follows
     the unfiltered grant. ``get_group_permissions`` does not apply: the
     registration has no group terminal.
     """
@@ -4153,7 +4153,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_id_cabinet'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -4291,7 +4291,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
             has = user.has_perm(code, sheet)
             permitted = sheet.pk in set(
                 self.Sheet.objects.permitted(
-                    self.code, user, conditions=('kept',),
+                    user, self.code, conditions=('kept',),
                 ).values_list('pk', flat=True)
             )
             reached = set(sheet.get_permitted_users(code).values_list(
@@ -4304,7 +4304,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
                 ).values_list('pk', flat=True)
             )
 
-            @authorization_required(self.Sheet, self.code, ('kept',))
+            @permission_required(self.Sheet, self.code, ('kept',))
             def view(request, pk):
                 return 'ok'
 
@@ -4320,13 +4320,13 @@ class CandidateContentIdentityTest(TransactionTestCase):
             'permitted': permitted,
             'get_permitted_users': user.pk in reached,
             'filter_by_permitted_content': listed,
-            'authorization_required': guarded,
+            'permission_required': guarded,
             'reached': reached,
             'get_all_permissions': complete,
             'get_group_permissions': grouped,
         }
 
-    def test_candidate_content_id_agrees_across_inquiries(self):
+    def test_candidate_content_id_agrees_across_checks(self):
         cases = (
             ('char', lambda user, permission, content: (
                 user.home.region == content.dept.region
@@ -4361,7 +4361,7 @@ class CandidateContentIdentityTest(TransactionTestCase):
                             'permitted',
                             'get_permitted_users',
                             'filter_by_permitted_content',
-                            'authorization_required',
+                            'permission_required',
                         )
                     }
                     self.assertEqual(set(filtered.values()), {expected}, answers)
@@ -4381,7 +4381,7 @@ class SameCandidateRowTest(TransactionTestCase):
     overlay from the other. ``get_all_permissions`` and
     ``get_group_permissions`` do not take the named filter, so they
     are recorded separately and are not the expected value of the
-    filtered inquiries.
+    filtered checks.
     """
 
     def setUp(self):
@@ -4401,7 +4401,7 @@ class SameCandidateRowTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_same_desk'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -4494,7 +4494,7 @@ class SameCandidateRowTest(TransactionTestCase):
         with _listed(handle):
             has = user.has_perm(filtered, sheet)
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user, conditions=('kept',),
+                user, self.code, conditions=('kept',),
             ).values_list('pk', flat=True))
             reached = set(sheet.get_permitted_users(filtered).values_list(
                 'pk', flat=True,
@@ -4504,7 +4504,7 @@ class SameCandidateRowTest(TransactionTestCase):
                 content=self.Sheet, conditions=('kept',),
             ).values_list('pk', flat=True))
 
-            @authorization_required(self.Sheet, self.code, ('kept',))
+            @permission_required(self.Sheet, self.code, ('kept',))
             def view(request, pk):
                 return 'ok'
 
@@ -4519,7 +4519,7 @@ class SameCandidateRowTest(TransactionTestCase):
             'has_perm': has,
             'permitted': sheet.pk in permitted,
             'get_permitted_users': user.pk in reached,
-            'authorization_required': guarded,
+            'permission_required': guarded,
             'listed': listed,
             'get_all_permissions': complete,
             'get_group_permissions': grouped,
@@ -4531,12 +4531,12 @@ class SameCandidateRowTest(TransactionTestCase):
             key: answers[key]
             for key in (
                 'has_perm', 'permitted', 'get_permitted_users',
-                'authorization_required',
+                'permission_required',
             )
         }
         self.assertEqual(set(filtered.values()), {allowed}, answers)
         self.assertEqual(answers['listed'], listed, answers)
-        # Unfiltered inquiries. Not an oracle for the named filter.
+        # Unfiltered checks. Not an oracle for the named filter.
         self.assertIs(answers['get_all_permissions'], True, answers)
         self.assertIs(answers['get_group_permissions'], False, answers)
 
@@ -4611,7 +4611,7 @@ class SameCandidateRowTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_same_cabinet'
 
-        class PageQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class PageQuerySet(PermittedQuerySet):
             pass
 
         class Page(PermittedUsersMixin, models.Model):
@@ -4672,7 +4672,7 @@ class SameCandidateRowTest(TransactionTestCase):
                 with _listed(handle):
                     has = user.has_perm(filtered, page)
                     permitted = page.pk in set(Page.objects.permitted(
-                        code, user, conditions=('kept',),
+                        user, code, conditions=('kept',),
                     ).values_list('pk', flat=True))
                     reached = user.pk in set(
                         page.get_permitted_users(filtered).values_list(
@@ -4684,7 +4684,7 @@ class SameCandidateRowTest(TransactionTestCase):
                         content=Page, conditions=('kept',),
                     ).values_list('pk', flat=True))
 
-                    @authorization_required(Page, code, ('kept',))
+                    @permission_required(Page, code, ('kept',))
                     def view(request, pk):
                         return 'ok'
 
@@ -4700,13 +4700,13 @@ class SameCandidateRowTest(TransactionTestCase):
                         'has_perm': has,
                         'permitted': permitted,
                         'get_permitted_users': reached,
-                        'authorization_required': guarded,
+                        'permission_required': guarded,
                     },
                     {
                         'has_perm': allowed,
                         'permitted': allowed,
                         'get_permitted_users': allowed,
-                        'authorization_required': allowed,
+                        'permission_required': allowed,
                     },
                 )
                 self.assertEqual(listed, offices)
@@ -4801,7 +4801,7 @@ class PrefixOccurrenceTest(TransactionTestCase):
                 on_delete=models.CASCADE,
             )
 
-        class DocQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class DocQuerySet(PermittedQuerySet):
             pass
 
         class Doc(PermittedUsersMixin, models.Model):
@@ -4863,7 +4863,7 @@ class PrefixOccurrenceTest(TransactionTestCase):
                 has_east = ada.has_perm('%s:kept' % code, east_doc)
                 has_grand = ada.has_perm('%s:kept' % code, grand_doc)
                 permitted = set(Doc.objects.permitted(
-                    code, ada, conditions=('kept',),
+                    ada, code, conditions=('kept',),
                 ).values_list('pk', flat=True))
                 reached = set(west_doc.get_permitted_users(
                     '%s:kept' % code,
@@ -4876,7 +4876,7 @@ class PrefixOccurrenceTest(TransactionTestCase):
                     content=Doc, conditions=('kept',),
                 ).values_list('pk', flat=True))
 
-                @authorization_required(Doc, code, ('kept',))
+                @permission_required(Doc, code, ('kept',))
                 def view(request, pk):
                     return 'ok'
 
@@ -4901,7 +4901,7 @@ class PrefixOccurrenceTest(TransactionTestCase):
             self.assertIs(guarded, True)
             # Named filters are not applied. The east doc is on the
             # content path, so the codename is present while the
-            # filtered inquiries are false. The grandchild is not on
+            # filtered checks are false. The grandchild is not on
             # the path.
             self.assertIs(unfiltered_west, True)
             self.assertIs(unfiltered_east, True)
@@ -4944,7 +4944,7 @@ def _assert_binds_once(test, call):
     return bound
 
 
-def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes):
+def _row_checks(handle, actor, obj, *, code, change, content_model, prefixes):
     """Filtered entry points for one object, and the prefix listing.
 
     The listing is one question about the prefix, not about this object.
@@ -4954,7 +4954,7 @@ def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes)
     with _listed(handle):
         has = actor.has_perm(filtered, obj)
         permitted = obj.pk in set(content_model.objects.permitted(
-            code, actor, conditions=('kept',),
+            actor, code, conditions=('kept',),
         ).values_list('pk', flat=True))
         reached = actor.pk in set(obj.get_permitted_users(
             filtered,
@@ -4964,7 +4964,7 @@ def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes)
             content=content_model, conditions=('kept',),
         ).values_list('pk', flat=True))
 
-        @authorization_required(content_model, code, ('kept',))
+        @permission_required(content_model, code, ('kept',))
         def view(request, pk):
             return 'ok'
 
@@ -4977,7 +4977,7 @@ def _row_inquiries(handle, actor, obj, *, code, change, content_model, prefixes)
         'has_perm': has,
         'permitted': permitted,
         'get_permitted_users': reached,
-        'authorization_required': guarded,
+        'permission_required': guarded,
     }, listed
 
 
@@ -5018,7 +5018,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_probe_cabinet'
 
-        class PageQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class PageQuerySet(PermittedQuerySet):
             pass
 
         class Page(PermittedUsersMixin, models.Model):
@@ -5161,7 +5161,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                     with self.subTest(shape=name, case=case):
                         listed = None
                         for label, page in pages.items():
-                            got, listed = _row_inquiries(
+                            got, listed = _row_checks(
                                 handle, actor, page, code=code, change=change,
                                 content_model=Page, prefixes=Office.objects.all(),
                             )
@@ -5170,7 +5170,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                                 'has_perm': allowed,
                                 'permitted': allowed,
                                 'get_permitted_users': allowed,
-                                'authorization_required': allowed,
+                                'permission_required': allowed,
                             }, label)
                         self.assertEqual(
                             listed, {office.pk} if allowed_name else set(),
@@ -5209,7 +5209,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                             self.assertIs(
                                 _assert_binds_once(self, lambda: (
                                     sample.pk in set(Page.objects.permitted(
-                                        code, actor, conditions=('kept',),
+                                        actor, code, conditions=('kept',),
                                     ).values_list('pk', flat=True))
                                 )),
                                 expect_sample,
@@ -5222,7 +5222,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                                 )),
                                 expect_sample,
                             )
-                            # Named filters are not part of these two inquiries.
+                            # Named filters are not part of these two checks.
                             # Bind_once on and off still have to agree.
                             _assert_binds_once(self, lambda: (
                                 code in actor.get_all_permissions(sample)
@@ -5240,7 +5240,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
         User = get_user_model()
         _attach_manager(self, User)
 
-        class NodeQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NodeQuerySet(PermittedQuerySet):
             pass
 
         class Node(PermittedUsersMixin, models.Model):
@@ -5338,7 +5338,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                         ('other', other, False),
                         ('parent', parent, False),
                     ):
-                        got, listed = _row_inquiries(
+                        got, listed = _row_checks(
                             handle, actor, node, code=code, change=change,
                             content_model=Node, prefixes=Node.objects.all(),
                         )
@@ -5346,7 +5346,7 @@ class SponsorAncestorRowTest(TransactionTestCase):
                             'has_perm': allowed,
                             'permitted': allowed,
                             'get_permitted_users': allowed,
-                            'authorization_required': allowed,
+                            'permission_required': allowed,
                         }, label)
                     self.assertEqual(listed, {parent.pk})
 
@@ -5387,7 +5387,7 @@ def _to_many_answers(ordinary_along, split=False, cross=False):
             app_label = 'trusts_tests'
             db_table = 'slice_cabinet'
 
-    class PageQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+    class PageQuerySet(PermittedQuerySet):
         pass
 
     class Page(PermittedUsersMixin, models.Model):
@@ -5511,7 +5511,7 @@ def _to_many_answers(ordinary_along, split=False, cross=False):
         }
         listed = None
         for label, page in pages.items():
-            got, listed = _row_inquiries(
+            got, listed = _row_checks(
                 handle, bea, page, code=code, change=change,
                 content_model=Page, prefixes=Drawer.objects.all(),
             )
@@ -5545,7 +5545,7 @@ class ToManyPrefixSliceTest(TransactionTestCase):
         The ordinary grant walks too, so the sheet uses that handoff
         match and not the second comparison on the page. ``has_perm``,
         ``.permitted()``, ``get_permitted_users`` and
-        ``authorization_required`` allow the high page, and the drawer
+        ``permission_required`` allow the high page, and the drawer
         listing is that page's drawer.
         """
         report = _to_many_answers(True)
@@ -5620,7 +5620,7 @@ def _denied_answers():
         'has_perm': False,
         'permitted': False,
         'get_permitted_users': False,
-        'authorization_required': False,
+        'permission_required': False,
     }
 
 
@@ -5629,7 +5629,7 @@ def _same_row_kept():
         'has_perm': True,
         'permitted': True,
         'get_permitted_users': True,
-        'authorization_required': True,
+        'permission_required': True,
     }
     denied = {key: False for key in allowed}
     return {
@@ -5701,7 +5701,7 @@ class ViaRelationIdentityTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'via_rel_node'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -5861,7 +5861,7 @@ class ViaRelationIdentityTest(TransactionTestCase):
         with _listed(self.handle):
             has = user.has_perm(self.code, self.sheet)
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user,
+                user, self.code,
             ).values_list('pk', flat=True))
             holders = set(self.sheet.get_permitted_users(
                 self.change,
@@ -6105,7 +6105,7 @@ class ViaRelationIdentityTest(TransactionTestCase):
         with _listed(self.handle):
             has = user.has_perm(code, self.sheet)
             permitted = set(self.Sheet.objects.permitted(
-                self.code, user, conditions=('pair',),
+                user, self.code, conditions=('pair',),
             ).values_list('pk', flat=True))
             holders = set(self.sheet.get_permitted_users(
                 code,
@@ -6256,7 +6256,7 @@ class IdentityDomainTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'ident_mark'
 
-        class PageQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class PageQuerySet(PermittedQuerySet):
             pass
 
         class Page(PermittedUsersMixin, models.Model):
@@ -6279,7 +6279,7 @@ class IdentityDomainTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'ident_page'
 
-        class SheetQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class SheetQuerySet(PermittedQuerySet):
             pass
 
         class Sheet(PermittedUsersMixin, models.Model):
@@ -6354,10 +6354,10 @@ class IdentityDomainTest(TransactionTestCase):
                 plain = filtered if unfiltered is None else set(unfiltered)
                 with _listed(handle):
                     permitted = set(Sheet.objects.permitted(
-                        code, ada, conditions=(named,) if named else (),
+                        ada, code, conditions=(named,) if named else (),
                     ).values_list('title', flat=True))
                     self.assertEqual(permitted, filtered)
-                    authorized = set(Sheet.objects.authorized(
+                    authorized = set(Sheet.objects.permitted(
                         ada, change,
                     ).values_list('title', flat=True))
                     self.assertEqual(authorized, plain)

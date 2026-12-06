@@ -2,7 +2,7 @@
 
 The app config holds one state object per key. ``get_registry()`` is
 how an application registers. Each listed backend answers from that
-state's catalog only. A miss returns nothing. Callers OR the grant
+state's catalog only. A miss returns nothing. Callers OR the permitted
 ``Q`` objects.
 """
 
@@ -23,7 +23,7 @@ from trusts.errors import TrustsConfigurationError
 from trusts.inspect.snapshot import (
     _build_document,
     _installed_document,
-    resolve_policy_database,
+    resolve_lockfile_database,
 )
 
 T = TypeVar('T', bound=Model)
@@ -192,7 +192,7 @@ class TrustModelBackendMixin(object):
         return catalog.has_perm(user_obj, permext, obj, **skip_flags)
 
     def get_all_permissions(self, user_obj, obj=None, **skip_flags):
-        """Permissions this catalog grants on the object."""
+        """Permissions this catalog permits on the object."""
         if obj is None or not isinstance(obj, (QuerySet, Model)):
             return set()
         catalog = self._catalog()
@@ -201,7 +201,7 @@ class TrustModelBackendMixin(object):
         return catalog.get_all_permissions(user_obj, obj, **skip_flags)
 
     def get_group_permissions(self, user_obj, obj=None, **skip_flags):
-        """Group permissions this catalog grants on the object."""
+        """Group permissions this catalog permits on the object."""
         if obj is None or not isinstance(obj, (QuerySet, Model)):
             return set()
         catalog = self._catalog()
@@ -223,22 +223,22 @@ class TrustModelBackendMixin(object):
             accepts_permission=self.singular_permission_accepted,
         )
 
-    def authorized_grant_q(self, subject, user, permission, *, skipped=()):
-        """Grant for an authorized-row filter."""
+    def complete_permission_q(self, subject, user, permission, *, skipped=()):
+        """Matching permission path for this backend's complete row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
-        return catalog.complete_grant_q(
+        return catalog.complete_permission_q(
             subject, user, permission, skipped=skipped)
 
-    def permitted_grant_q(self, subject, user, permission, *, skipped=(),
+    def permitted_permission_q(self, subject, user, permission, *, skipped=(),
                           conditions=(), binding=None, api=None):
-        """Grant for a permitted-row filter."""
+        """Matching permission path for a permitted-row filter."""
         catalog = self._catalog()
         if catalog is None:
             return None
         model = subject.model if isinstance(subject, QuerySet) else subject
-        predicate, _owned = catalog.authorization_grant(
+        predicate, _owned = catalog.matching_q(
             subject, user, model, permission, conditions, binding,
             api=api, skipped=skipped)
         return predicate
@@ -265,12 +265,12 @@ class TrustModelBackendMixin(object):
             return queryset.none()
         return filter_catalogs(
             ((self, catalog),), queryset, user,
-            ask=lambda item, skipped: item.permitted_grant_q(
+            ask=lambda item, skipped: item.permitted_permission_q(
                 queryset, user, permission, skipped=skipped,
                 conditions=conditions,
                 binding=codename_binding(
                     queryset.model, *permission.split('.', 1)),
-                api='authorization_required'),
+                api='permission_required'),
             skip_flags=skip_flags, user_model=get_user_model())
 
     def filter_by_permitted_content(self, queryset, user, permission, *,
@@ -289,14 +289,14 @@ class TrustModelBackendMixin(object):
             conditions=conditions, **skip_flags,
         )
 
-    def policy_document(self, *, alias=None):
-        """This backend's part of the policy document.
+    def build_lockfile(self, *, alias=None):
+        """This backend's part of the lockfile.
 
         Same shape as the project document: ``schema_version``,
         ``database``, ``settings``, and ``backends`` holding this catalog only.
-        ``alias`` overrides ``TRUSTS_POLICY_DATABASE`` for this call.
+        ``alias`` overrides ``TRUSTS_LOCKFILE_DATABASE`` for this call.
         """
-        resolved = resolve_policy_database(alias)
+        resolved = resolve_lockfile_database(alias)
         catalog = self._catalog()
         catalogs = () if catalog is None else (catalog,)
         return _build_document(catalogs, resolved)
@@ -311,13 +311,13 @@ def codename_binding(model, app_label, codename):
     return codename_lookup(model, app_label, codename)
 
 
-def policy_document(backend=None, *, alias=None):
-    """Policy document for one backend, or the whole project.
+def build_lockfile(backend=None, *, alias=None):
+    """Lockfile for one backend, or the whole project.
 
     ``backend=None`` is every configured Trusts backend, the document
-    ``trusts_policy_sql`` renders. A dotted path is loaded the way
+    ``trusts_lockfile`` renders. A dotted path is loaded the way
     ``User.objects.with_perm(..., backend=)`` loads one backend, and
-    the result is that backend's ``policy_document()``.
+    the result is that backend's ``build_lockfile()``.
     """
     if backend is None:
         return _installed_document(alias=alias)
@@ -328,7 +328,7 @@ def policy_document(backend=None, *, alias=None):
     if not isinstance(loaded, TrustModelBackendMixin):
         raise TrustsConfigurationError(
             'backend %r is not a Trusts backend.' % backend)
-    return loaded.policy_document(alias=alias)
+    return loaded.build_lockfile(alias=alias)
 
 
 def permission_backends(backend=None):
@@ -350,7 +350,7 @@ def trusts_backends(backend=None):
 
 def filter_listed(queryset, user, *, ask, backend=None,
                   skip_flags, require_user=True, extra_q=None):
-    """OR each listed backend's own grant and bind ``AUTH_USER_MODEL``.
+    """OR each listed backend's own matching permission path and bind ``AUTH_USER_MODEL``.
 
     A ``skip_<name>`` keyword is checked against the catalog being
     asked. A catalog that does not own the selected names contributes
@@ -371,7 +371,7 @@ def compile_permitted_users(content, perm, *, user_queryset=None,
     registered the content contributes its own user predicate, including
     that catalog's override. ``skip_<name>`` is checked against that
     catalog. Predicates are OR'd and bound with ``AUTH_USER_MODEL``.
-    Unsaved content, a permission this inquiry cannot read, a
+    Unsaved content, a permission this check cannot read, a
     ``user_queryset`` that is not a ``QuerySet`` or whose model is not
     ``AUTH_USER_MODEL``, and a catalog whose registered user model is
     not that candidate all yield an empty queryset and do not raise.

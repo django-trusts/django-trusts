@@ -42,7 +42,7 @@ jobs:
       run: >
         python -m tests.runtests
         tests.core.test_issue92.AlongE005Test.test_unsupported_and_several_aliases
-        tests.core.test_issue147.test_sql_export.PolicySqlGoldenTest.test_along_failure_does_not_return_a_partial_document
+        tests.core.test_issue147.test_sql_export.LockfileGoldenTest.test_along_failure_does_not_return_a_partial_document
     - name: Generate Cobertura coverage.xml
       if: matrix.python-version == '3.12'
       run: coverage xml
@@ -80,7 +80,9 @@ jobs:
         python -m pip install --upgrade pip
         python -m pip install "Django>=6.1,<6.2" coverage
         python -m pip install -e . --config-settings editable_mode=compat
-        python -m pip install -e .deps/django-trusts-zero --config-settings editable_mode=compat
+        # Zero #62 requires django-trusts>=1.1.0b1. This branch is 1.0.0rc1.
+        # Keep this checkout; do not let pip replace it.
+        python -m pip install -e .deps/django-trusts-zero --config-settings editable_mode=compat --no-deps
     - name: Matrix B pair proofs
       run: python scripts/verify-pair-zero.py
     - name: Library suite against paired Zero
@@ -226,7 +228,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     env:
-      TRUSTS_POLICY_LOCKFILE: ${{ github.workspace }}/companion/.ci/trusts-policy.sqlite.lock.yaml
+      TRUSTS_LOCKFILE: ${{ github.workspace }}/companion/.ci/trusts.sqlite.lock.yaml
     permissions:
       contents: read
       actions: write
@@ -370,13 +372,13 @@ jobs:
         echo "KERNEL_CHECKOUT=${GITHUB_WORKSPACE}/core" >> "${GITHUB_ENV}"
         echo "PYTHONPATH=${target}" >> "${GITHUB_ENV}"
 
-    - name: Generate SQLite policy lockfile
-      id: policy-lock
+    - name: Generate SQLite lockfile
+      id: lockfile
       if: ${{ matrix.lockfile == true && !cancelled() }}
       working-directory: companion
       run: |
         mkdir -p .ci
-        python manage.py trusts_policy_sql --lock
+        python manage.py trusts_lockfile --lock
 
 
     - name: Companion test suite
@@ -385,12 +387,12 @@ jobs:
         TRUSTS_FOLLOW_CORE: "1"
       run: python -m tests.runtests
 
-    - name: Upload SQLite policy lockfile
-      if: ${{ !cancelled() && matrix.lockfile == true && steps.policy-lock.outcome == 'success' }}
+    - name: Upload SQLite lockfile
+      if: ${{ !cancelled() && matrix.lockfile == true && steps.lockfile.outcome == 'success' }}
       uses: actions/upload-artifact@v4
       with:
-        name: gh-permissions-sqlite-policy-lock
-        path: companion/.ci/trusts-policy.sqlite.lock.yaml
+        name: gh-permissions-sqlite-lockfile
+        path: companion/.ci/trusts.sqlite.lock.yaml
         retention-days: 7
         if-no-files-found: error
 

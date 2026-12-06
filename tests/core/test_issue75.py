@@ -25,7 +25,7 @@ from tests.kernel_host.apps import HOST_BACKEND
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.models import Document, DocumentGrant
 
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 import tests as tests_module
 HOST = HOST_BACKEND
 DOCUMENT = DOCUMENT_BACKEND
@@ -159,7 +159,7 @@ class CompilerProtocolTest(KernelHostRequiredMixin, _LiveRegistryRestoreMixin, S
         handle = registry
         _contribute_document(handle)
         with self.assertRaises(RuntimeError) as ctx:
-            granted(built_catalog(handle), Document, User(), Permission(), kind='complete')
+            permission_q(built_catalog(handle), Document, User(), Permission(), kind='complete')
         self.assertIn('compiler exploded', str(ctx.exception))
 
 class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
@@ -185,14 +185,14 @@ class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.assertIsNone(pred_host)
         self.assertIsNotNone(pred_doc)
         self.assertEqual(_pks(qs.filter(pred_doc)), {self.doc_a.pk})
-        permitted = Document.objects.authorized(self.alice, self.change)
+        permitted = Document.objects.permitted(self.alice, self.change)
         self.assertIsInstance(permitted, QuerySet)
         self.assertIsNone(permitted._result_cache)
         with self.assertNumQueries(1):
             self.assertEqual(_pks(permitted), {self.doc_a.pk})
 
     def test_grant_through_neither(self):
-        self.assertFalse(Document.objects.authorized(self.bob, self.change).exists())
+        self.assertFalse(Document.objects.permitted(self.bob, self.change).exists())
 
     def test_aggregate_ors_both_complete_proofs_in_one_statement(self):
         isolated = compiler()
@@ -201,7 +201,7 @@ class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
         extra = isolated
         qs = Document.objects.all()
         parts = [
-            granted(registry, qs, self.alice, self.change, kind='complete')
+            permission_q(registry, qs, self.alice, self.change, kind='complete')
             for registry in (self.host, self.document, built_catalog(extra))
         ]
         pred = None
@@ -225,7 +225,7 @@ class TwoPathAuthorizationTest(KernelHostRequiredMixin, TestCase):
         self.assertTrue(self.document.plan_for(Document).records)
         self.assertFalse(self.document.plan_for(Organization).records)
         self.assertFalse(self.host.plan_for(Document).records)
-        self.assertEqual(_pks(Document.objects.authorized(self.alice, self.change)), {self.doc_a.pk})
+        self.assertEqual(_pks(Document.objects.permitted(self.alice, self.change)), {self.doc_a.pk})
         self.assertFalse(Organization.objects.all().none().exists())
 
 class CompilerIsolationTest(KernelHostRequiredMixin, TestCase):
@@ -237,8 +237,8 @@ class CompilerIsolationTest(KernelHostRequiredMixin, TestCase):
         handle = registry
         _contribute_document(handle)
         with self.assertRaises(RuntimeError) as ctx:
-            granted(configured_catalog(HOST), Document, User(), Permission(), kind='complete')
-            granted(built_catalog(handle), Document, User(), Permission(), kind='complete')
+            permission_q(configured_catalog(HOST), Document, User(), Permission(), kind='complete')
+            permission_q(built_catalog(handle), Document, User(), Permission(), kind='complete')
         self.assertIn('compiler exploded', str(ctx.exception))
 
     def test_mixin_only_alone_does_not_inherit_document_plan(self):

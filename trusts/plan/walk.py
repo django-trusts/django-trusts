@@ -12,7 +12,7 @@ from django.db.models import F, Model, Q
 from django.db.models.fields.related import ManyToManyRel
 
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
-from trusts.plan.conditions import ModelIdentity
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.predicates import bind_record_qs, bind_terminal
 from trusts.plan.trivalent import (
     Expr,
@@ -868,7 +868,7 @@ def _content_walk_seed(walk, content):
         seed = qs.values(ident=F(walk.walk_ident)).distinct()
     query = seed.query.clone()
     query.subquery = True
-    # Policy SQL binds content.<target> only for this comparison.
+    # Lockfile SQL binds content.<target> only for this comparison.
     query.where.children[0].trusts_content_bind = True
     return query
 

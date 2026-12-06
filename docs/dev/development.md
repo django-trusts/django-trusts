@@ -78,24 +78,40 @@ unchanged, including one that names a custom permission model. A
 `permission=` collection does not contribute to
 `get_group_permissions()`.
 
-## Along inquiry surfaces (#282)
+## Along checks (#282)
 
 Bounded `along=` registrations now participate in reverse permitted-user
-inquiry and its authorization-policy SQL instead of raising before SQL. For a
+check and its lockfile instead of raising before SQL. For a
 fixed content and permission, the user queryset must contain exactly the
 users whose object check succeeds, including the terminal
 condition and is_active condition.
 
-The policy output in this snapshot records the public walk path, resolved shape,
+The lockfile output in this snapshot records the public walk path, resolved shape,
 and bound on each recursive trust row, includes the path in its identifier,
 and renders the bound as a registration constant. This expands a previously
-fail-closed development surface. It requires no consumer migration entry, but
+fail-closed development path. It requires no consumer migration entry, but
 applications using development lockfiles must deliberately regenerate and
 review them.
 
-## Change sizing and surface discovery
+## Permission checks
 
-Design tasks must estimate the complete implementation and review surface before
+Check a permission change against each permission check that exists today.
+This list is acceptance evidence for review. It is not another public API.
+
+- `user.has_perm(permission, obj)` and the backend `has_perm`
+- `user.get_all_permissions(obj)` and `user.get_group_permissions(obj)`
+- `queryset.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_flags)`
+- catalog `filter_permitted(queryset, user, permission, **skip_flags)`
+- `filter_by_permitted_content(queryset, user, permission, *, content, ...)`
+- `content.get_permitted_users(perm)` and `User.objects.permitted(content, perm)`
+- `permission_required(model, permission, conditions=(), backend=None, **skip_flags)`
+- catalog `has_permission` and `permissions_for` (the old `common_permissions` name is the private compiler)
+- `all_match` and `instance_match` (`trusts.plan.aggregates`)
+- Trusts lockfile: `build_lockfile()`, `manage.py trusts_lockfile`, and `trusts.E009`
+
+## Change sizing and API discovery
+
+Design tasks must estimate the complete implementation and review API before
 implementation is authorized. Use the Fibonacci scale
 `1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144`. This is a comparative
 risk/complexity size, not an hour estimate or a count of changed lines.
@@ -117,7 +133,7 @@ Whole ticket: 34–144
 Completed: 5 (S1 accepted)
 Current: S2 — size 8
 S3–S7 — unknown; command, validation, stability, migration,
-and consumer surfaces remain unbounded
+and consumer APIs remain unbounded
 ```
 
 Completed points are the sum of the final reviewed sizes of accepted subtasks.
@@ -140,7 +156,7 @@ historical evidence, a focused review correction, and the full django-trusts mat
 one-file Read the Docs configuration using an already-proven build, is a useful
 **1** reference.
 
-Estimate the surface that must be understood and proved, including:
+Estimate the API that must be understood and proved, including:
 
 - public API and migration consequences;
 - grant-producing semantics and fail-closed behavior;
@@ -152,9 +168,9 @@ Estimate the surface that must be understood and proved, including:
 - uncertainty about existing behavior or historical compatibility.
 
 A design handoff must state the subtask size, whole-ticket range, comparison
-task used as its anchor, surface drivers, proposed proof, and the known/unknown
+task used as its anchor, API drivers, proposed proof, and the known/unknown
 status of later stages. A size is not a promise that discovery will stop. If
-implementation or review exposes a material surface that the estimate omitted,
+implementation or review exposes a material API that the estimate omitted,
 stop expanding the patch, report the discovery, and re-size both the current
 subtask and the whole-ticket range before continuing.
 
@@ -275,11 +291,11 @@ leaves that pin in place. A later companion change can skip a check that
 the installed Core commit equals the pin when `TRUSTS_FOLLOW_CORE` is
 set. That change belongs in the companion.
 
-For GH Permissions the job also writes the SQLite policy lockfile. The
+For GH Permissions the job also writes the SQLite lockfile. The
 companion's test settings use SQLite, and the command is
-`manage.py trusts_policy_sql --lock`. If that command fails, the job
+`manage.py trusts_lockfile --lock`. If that command fails, the job
 fails. The file is uploaded as the artifact
-`gh-permissions-sqlite-policy-lock` and kept for 7 days.
+`gh-permissions-sqlite-lockfile` and kept for 7 days.
 
 ## Legacy baseline
 

@@ -5,7 +5,7 @@ from django.db.models import F, Model, Q, Subquery
 
 from trusts.errors import PermissionConditionError
 from trusts.plan.grammar import Tree, unsupported, walk
-from trusts.plan.trivalent import grant_q
+from trusts.plan.trivalent import permission_q
 from trusts.plan.hops import lookup_text, require_instance
 from trusts.plan.writers import (
     column_q,
@@ -95,7 +95,7 @@ class _PredicateCompiler(object):
             if item.kind == 'contains':
                 return False
             if item.kind in ('eq', 'ne', 'contains') and (
-                item.inquiry_partner() is not None
+                item.check_partner() is not None
             ):
                 return False
         return True
@@ -106,7 +106,7 @@ class _PredicateCompiler(object):
         if not isinstance(node, Tree):
             raise unsupported('This condition', 'a relation condition')
         if self._scalar(node):
-            return grant_q(node, {
+            return permission_q(node, {
                 'row': ('alias', self.record.root, ()),
             })
         if node.kind == 'and':
@@ -122,13 +122,13 @@ class _PredicateCompiler(object):
         raise unsupported(node.kind, 'a relation condition')
 
     def _eq(self, node):
-        partner = node.inquiry_partner()
+        partner = node.check_partner()
         if partner is None:
             raise unsupported('This condition', 'a relation condition')
-        return self._bind_inquiry(partner.path)
+        return self._bind_check(partner.path)
 
     def _ne(self, node):
-        column = node.inquiry_partner()
+        column = node.check_partner()
         if (
             column is None
             or column.kind != 'field'
@@ -137,7 +137,7 @@ class _PredicateCompiler(object):
             raise unsupported('This condition', 'a relation condition')
         if self.permission is None:
             raise PermissionConditionError(
-                'Delegated inquiry-permission condition needs the requested '
+                'Delegated check-permission condition needs the requested '
                 'permission binding.'
             )
         return column_q(
@@ -146,8 +146,8 @@ class _PredicateCompiler(object):
         )
 
     def _contains(self, node):
-        if node.inquiry_partner() is not None:
-            return self._bind_inquiry(node.left.path)
+        if node.check_partner() is not None:
+            return self._bind_check(node.left.path)
         if node.right.kind == 'const':
             value = member_pk(node.right.value)
             if value is None:
@@ -162,10 +162,10 @@ class _PredicateCompiler(object):
             F(self.record.permission_field),
         )
 
-    def _bind_inquiry(self, path):
+    def _bind_check(self, path):
         if self.permission is None:
             raise PermissionConditionError(
-                'Delegated inquiry-permission condition needs the requested '
+                'Delegated check-permission condition needs the requested '
                 'permission binding.'
             )
         return Q(**{

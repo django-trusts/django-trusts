@@ -64,7 +64,7 @@ the user who delegated the authority. The sponsor-authority
 condition provides the ceiling.
 
 The delegated row does not carry an ordinary `permission=` grant. The
-permission being checked comes from the inquiry and must be satisfied by the
+permission being checked comes from the check and must be satisfied by the
 ordinary sponsor-grant query on the same content. A delegated condition may
 compare that requested permission with relationship-owned scope data, but it
 cannot grant an operation that the ordinary sponsor-grant query does not
@@ -110,7 +110,7 @@ both relationship and ordinary-grant sides walk, the delegate gets only the
 objects both walks reach. A longer content suffix than one reverse hop is not one
 column on the content row; compiling that delegated walk raises
 `TrustsConfigurationError` before a grant, on a forward check and on
-inquiry for users from content. The sponsor comparison keeps the full root-relative
+check for users from content. The sponsor comparison keeps the full root-relative
 sponsor path, so `sponsor_link__user` uses `sponsor_link__user_id` and
 not a bare `user_id` on the delegation row. One delegation cannot sponsor
 another; that chain stays rejected.
@@ -176,7 +176,7 @@ AND (
 )
 ```
 
-That check was the eligibility condition where the inquiry projected persisted
+That check was the eligibility condition where the check projected persisted
 principals. A delegate or sponsor that fails it cannot authorize through
 delegation, even while its ordinary grants and delegation rows remain stored.
 The delegate gate applies to both the actor's ordinary branch and delegated
@@ -226,29 +226,29 @@ The actor's independent ordinary authority remains the existing outer OR
 branch. Adding delegation neither converts an ordinary grant into a delegated
 one nor forces an independently permitted actor through a relationship.
 
-Inquiry-time named conditions retain their existing actor-relative meaning.
-They apply once at the inquiry level and are not independently rebound to the
+Check-time named conditions retain their existing actor-relative meaning.
+They apply once at the check level and are not independently rebound to the
 sponsor inside every ordinary-authority branch. A future sponsor-relative
-inquiry condition would require a separate public contract.
+check condition would require a separate public contract.
 
-## Shared compiler surfaces
+## Shared compiler APIs
 
 The same correlated rule must drive:
 
 - point permission checks;
 - permitted-content querysets;
 - permission enumeration;
-- inquiry for users from content; and
-- authorization-policy SQL and lockfiles.
+- check for users from content; and
+- Trusts lockfile.
 
 The implementation compiles the actor's direct branch and every correlated
-delegation branch into one queryset statement for each inquiry. An
+delegation branch into one queryset statement for each check. An
 application helper that loads a sponsor and calls `sponsor.has_perm()` is
 not an implementation of this contract. It bypasses the shared declarative
 plan, can import an outer permission shortcut, and cannot provide equivalent
-queryset, users-from-content inquiry, or policy-SQL behavior.
+queryset, users-from-content query, or lockfile-SQL behavior.
 
-## Separate prerequisites and policy decisions
+## Separate prerequisites and permission-rule decisions
 
 This feature contract does not add implicit superuser authority. A checked-user
 override may supply direct authority under the user-rule contract, but sponsor
@@ -277,7 +277,7 @@ The implementation and follow-ups must preserve this acceptance checklist:
 3. a stored non-ordinary relationship record shape;
 4. aggregate correlated compilation across applicable handles;
 5. exclusion of delegated records from both ordinary unions;
-6. forward, reverse, enumeration, queryset, and policy-SQL agreement tests;
+6. forward, reverse, enumeration, queryset, and lockfile-SQL agreement tests;
 7. a lockfile representation that exposes delegate, sponsor, content,
    condition, and correlated ordinary-authority composition;
 8. backend, content-model, permission-model, inactive delegate, inactive

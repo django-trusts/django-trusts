@@ -1,4 +1,4 @@
-"""Lockfile regressions for the SQL-first policy export.
+"""Lockfile regressions for the SQL-first lockfile export.
 
 The kernel and pair suites load this package. ``load_tests`` pulls in
 the SQL export slices.

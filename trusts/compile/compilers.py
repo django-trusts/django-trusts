@@ -74,6 +74,7 @@ from trusts.plan.conditions import (
     resolve_field_path,
 )
 from trusts.plan.relations import PlanQueryCompiler, RelationPlan, bind_checked_user
+from trusts.plan.walk import prove_walk_condition
 from trusts.plan.standards import (
     UserCondition,
     validate_user_rule,
@@ -397,7 +398,7 @@ def question_descriptors(records, delegations, linked, named_filters):
                 (
                     'permitted',
                     partial(
-                        _invoke, linked, '_question_content_grant', (model,), {},
+                        _invoke, linked, '_question_permitted', (model,), {},
                     ),
                     True,
                 ),
@@ -444,9 +445,9 @@ def question_descriptors(records, delegations, linked, named_filters):
         ))
         if _content_auth_permission(records, model):
             questions.append(Question(
-                'named_filter_grant', model, (), (),
+                'named_filter_check', model, (), (),
                 partial(
-                    _invoke, linked, '_question_named_filter_grant',
+                    _invoke, linked, '_question_named_filter_check',
                     (model, code), {},
                 ),
                 code=code, expr=tree,
@@ -1267,11 +1268,11 @@ def _require_row_field(node):
     return node.path
 
 
-def _reject_inquiry_hop(node, where, *, member):
+def _reject_check_hop(node, where, *, member):
     if not (
         isinstance(node, Tree)
         and node.kind == 'field'
-        and node.root == 'inquiry'
+        and node.root == 'check'
         and node.path
     ):
         return
@@ -1364,9 +1365,9 @@ def _validate_expression_comparison(node, root):
 
 def _validate_row_comparison(node, root, *, delegated, matches):
     where = _relation_where(delegated)
-    _reject_inquiry_hop(node.left, where, member=False)
-    _reject_inquiry_hop(node.right, where, member=False)
-    column = node.inquiry_partner()
+    _reject_check_hop(node.left, where, member=False)
+    _reject_check_hop(node.right, where, member=False)
+    column = node.check_partner()
     if column is not None:
         if column.kind != 'field' or not column.path:
             raise unsupported(
@@ -1404,11 +1405,11 @@ def _validate_row_contains(node, root, permission_model, *,
     where = _relation_where(delegated)
     _require_row_field(node.left)
     member = node.right
-    _reject_inquiry_hop(member, where, member=True)
+    _reject_check_hop(member, where, member=True)
     if member.kind == 'const':
         check_const_member(root, node.left.path, node.right.value)
         return
-    if node.inquiry_partner() is not None:
+    if node.check_partner() is not None:
         _path, model, _field, target = _resolve_permission_path(
             root, node.left.path,
         )
@@ -1449,7 +1450,7 @@ def _validate_condition(condition, root, permission_model,
     return condition
 
 def _validate_delegated_condition(condition, root):
-    """Validate a delegated predicate and return inquiry terminal metadata.
+    """Validate a delegated predicate and return check terminal metadata.
 
     Row-only predicates have no permission terminal. Every match against
     the requested permission must resolve to the same model and comparison
@@ -1467,7 +1468,7 @@ def _validate_delegated_condition(condition, root):
     for model, target in matches[1:]:
         if model is not first_model or target != first_target:
             raise PermissionConditionError(
-                'Delegated inquiry-permission paths must share one model '
+                'Delegated check-permission paths must share one model '
                 'and comparison target.'
             )
     return condition, first_model, first_target
@@ -1870,7 +1871,6 @@ def _install_walk_condition(along, walk_path, walk_model, role):
         return None
     rebased = _rebase_walk_condition(condition, walk_path, walk_model, role)
     _validate_relation_node(rebased, walk_model, None, row_value=True)
-    from trusts.plan.walk import prove_walk_condition
     prove_walk_condition(rebased, walk_model)
     return rebased
 
@@ -2137,7 +2137,7 @@ def _normalize_delegated_condition(trust, condition):
     if _prepare_condition_builder(condition) is None:
         return None
     if _delegated_condition_arity(condition) == 2:
-        roots = ('row', 'inquiry')
+        roots = ('row', 'check')
     else:
         roots = ('row',)
     return capture_expression(condition, roots)

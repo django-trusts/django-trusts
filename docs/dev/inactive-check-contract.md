@@ -1,4 +1,4 @@
-# #284 inactive-user inquiries: implementation review driver
+# #284 inactive-user checks: implementation review driver
 
 Historical development record. Last source update: 2026-10-13.
 This reorganization has not been reviewed by a human for current accuracy.
@@ -19,7 +19,7 @@ Whole #284: 13–34. Completed: unscored source investigation, no accepted
 implementation. Current S1: 5 (re-sized from 3 after review exposed directional and
 export asymmetry plus coordinated migration wording), compared with
 #129 / PR #140 at 3. This is a bounded
-documentation contract with migration analysis, cross-inquiry discovery, and
+documentation contract with migration analysis, cross-check discovery, and
 review. S2 runtime propagation: provisional 8. S3 remaining result comparisons,
 companion, cache, and lockfile proof: provisional 5. Lockfile representation
 and external overrides can widen the envelope. Any unit reaching 13 must be
@@ -33,15 +33,15 @@ split and sized before implementation.
 | Lower-level `.authorized` and manager adapter | `trusts/query.py`, `trusts/core.py:granted` | Default inactive-user denial is a behavior change; retain instance-only input and candidate queryset |
 | Backend checks and enumeration | `trusts/backends.py` | Extend owned signatures without changing stock Django calls; cover instance/collection and ordinary-and-delegated/group queries |
 | Reverse content and user-manager adapters | `trusts/query.py`, `trusts/reverse.py` | Share compiler; `is_active` checks within Trusts-owned grants; preserve candidate manager and backend completeness |
-| Registry inquiries | `TrustsRegistry.permissions_for`, `has_permission`, `filter_authorized` | Current ordinary projections have no user check; require old/new migration and explicit flag |
+| Registry checks | `TrustsRegistry.permissions_for`, `has_permission`, `filter_authorized` | Current ordinary projections have no user check; require old/new migration and explicit flag |
 | Plan/compiler projections | `RelationPlan.content_exists`, `user_exists`, `permissions`, `common_permissions`, `has_permission`, `filter_content`; `PlanQueryCompiler` | Propagate the flag without treating correlated SQL bindings as runtime users; verify each supported query shape |
-| Aggregate inquiries | `granted`, `all_match`, `instance_match`, `common_permissions`, `_compile_common_permissions` | Keep grants/conditions composed per handle and preserve validation and query budget |
+| Aggregate checks | `granted`, `all_match`, `instance_match`, `common_permissions`, `_compile_common_permissions` | Keep grants/conditions composed per handle and preserve validation and query budget |
 | Scope listing | `filter_by_permitted_content` | Ordinary-prefix projection currently has no `is_active` check; review support boundaries rather than silently adding delegated scopes |
 | Delegate and sponsor eligibility | `_delegated_content_exists`, `_delegated_user_exists`, `_principal_eligibility_q` | Skip only built-in `is_active` checks when the flag is true; ordinary sponsor ceiling stays intact; actor's ordinary branch remains OR |
 | Named conditions | `trusts/conditions`, `_permitted`, backend/reverse overlays | An explicit `is_active` condition is not bypassed; queryable names retain their current AND/OR ownership |
 | Enforcement guards | `trusts/decorators.py` | No audit keyword; retain current guard, validation, and superuser behavior |
-| Policy export/check | `trusts/policy_lock.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
-| Django user methods | `PermissionsMixin` and async counterparts | No keyword forwarding; no monkey patch or required user-model substitution. Core currently has no Trusts-owned async inquiry APIs to extend |
+| Lockfile export/check | `trusts/inspect/snapshot.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
+| Django user methods | `PermissionsMixin` and async counterparts | No keyword forwarding; no monkey patch or required user-model substitution. Core currently has no Trusts-owned async check APIs to extend |
 | Other backends/compilers and Zero | Consumer overrides and reverse hooks | Preserve external backend contracts; verify the exact Zero companion revision |
 
 The list is a source-based starting inventory. Grok must verify completeness,
@@ -59,10 +59,10 @@ ticket propagates a flag value.
    Inventory schema-neutral user models lacking an `is_active` field
    or exposing Python-only eligibility properties; surface any change in
    compatibility or inability to express equivalent reverse SQL.
-3. Decide how policy SQL exposes both flag values without misdescribing the default
+3. Decide how lockfile exposes both flag values without misdescribing the default
    or silently changing reviewed lockfile bytes. Do not assume an optional-flag SQL
    format or schema bump in this docs-only PR.
-4. `_ensure_perm_cache` creates `_trust_perm_cache`, but no current inquiry
+4. `_ensure_perm_cache` creates `_trust_perm_cache`, but no current check
    reads it as a permission-result cache. Do not invent a new cache for S2.
    Any cache actually introduced or used must include the flag value and
    appropriate `is_active`/revocation invalidation.
@@ -71,10 +71,10 @@ ticket propagates a flag value.
 6. Reconcile the #284 `migrates.md` entry with the behavior-changing
    implementation. The docs-first entry records current
    ordinary inactive positives versus new denial, optional-flag replacements,
-   companion effects, and searches for `.authorized(`, registry inquiries,
-   `filter_by_permitted_content(`, reverse adapters, enumeration, and policy SQL.
+   companion effects, and searches for `.authorized(`, registry checks,
+   `filter_by_permitted_content(`, reverse adapters, enumeration, and lockfile.
 
-Grok's agreement should name any unexpressible or unsupported surface before
+Grok's agreement should name any unexpressible or unsupported path before
 S2. Existing superuser/codecs/backend-OR differences must be retained as
 documented differences, not concealed by the optional flag. Thomas's
 future superuser preference is no special treatment by default and explicit
@@ -93,7 +93,7 @@ There are three directional change points, all controlled by the same flag:
 - sponsor eligibility in both directions is `_principal_eligibility_q` SQL;
 - reverse delegate eligibility comes from the Trusts-owned `_trusts_eligibility_q` branch.
 
-Default exporter SQL is also asymmetric: `policy_lock.py` adds no `is_active`
+Default exporter SQL is also asymmetric: `trusts/inspect/snapshot.py` adds no `is_active`
 condition of its own; the reverse locked queryset includes `is_active` checks,
 while ordinary forward/registry exports consume projections without that
 `is_active` check. Python actor checks are not automatically represented in SQL.
@@ -122,13 +122,13 @@ unauthenticated denial separate from the `is_active` check. These callers cannot
 persisted grants, so no positive permission answer is meaningful.
 
 Thomas clarified the public keyword by the returned answer (review
-5486296327): content, permission enumeration, and boolean inquiries use
-`allow_inactive_user`; user-list inquiries use `allow_inactive`. This
+5486296327): content, permission enumeration, and boolean checks use
+`allow_inactive_user`; user-list checks use `allow_inactive`. This
 supersedes the narrower exception that initially named only
 `filter_by_permitted_content`. Internal helpers can propagate one boolean flag;
 public adapters map their documented keyword explicitly.
 
-| Public inquiry | Keyword |
+| Public check | Keyword |
 | --- | --- |
 | Content `.permitted` and `.authorized`, and their manager adapters | `allow_inactive_user=False` |
 | Backend `has_perm`, `get_all_permissions`, `get_group_permissions` | `allow_inactive_user=False` |
@@ -156,4 +156,4 @@ requirements for aggregate `is_active` filtering and explicit audit participatio
 
 Reviewing a user before reactivation is one use of the optional flag, not a
 separate feature. Anonymous and unauthenticated denial remains independent of
-the `is_active` check on Trusts-owned inquiry paths.
+the `is_active` check on Trusts-owned check paths.

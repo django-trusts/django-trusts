@@ -25,26 +25,26 @@ from django.test.utils import CaptureQueriesContext, isolate_apps
 
 from tests.support import compiler, published_class_catalog
 from trusts.backends import TrustModelBackendMixin
-from trusts.decorators import authorization_required, filter_by_permitted_content
+from trusts.decorators import permission_required, filter_by_permitted_content
 from trusts.errors import PermissionConditionError, TrustsConfigurationError
 from trusts.functions import Coalesce, Lower, Reachable
 from trusts.plan.grammar import REACHABLE_NAME
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersMixin,
 )
 from trusts.plan.grammar import Tree
 from trusts.plan.trivalent import (
-    GrantPredicate,
+    PermissionPredicate,
     Operand,
     _unwrap,
     _reached_text,
     compare,
     reachable_operand,
     field_operand,
-    grant_q,
+    permission_q,
     lower,
     Scope,
 )
@@ -192,7 +192,7 @@ class UnknownLoweringTests(TransactionTestCase):
                     cursor.execute(sql, tuple(_unwrap(param) for param in expr.params))
                     direct = {row[0] for row in cursor.fetchall()}
                 granted = set(Desk.objects.filter(
-                    grant_q(node, _bindings(Desk)),
+                    permission_q(node, _bindings(Desk)),
                 ).values_list('pk', flat=True))
                 self.assertEqual(direct, wanted)
                 self.assertEqual(granted, wanted)
@@ -409,7 +409,7 @@ class UnknownEntryTests(TransactionTestCase):
                     for user in users:
                         with self.subTest(code=code, user=user.username):
                             listed = set(Desk.objects.permitted(
-                                PERM, user, conditions=(code,),
+                                user, PERM, conditions=(code,),
                             ).values_list('pk', flat=True))
                             self.assertEqual(listed, wanted)
                             for row in desks:
@@ -427,7 +427,7 @@ class UnknownEntryTests(TransactionTestCase):
                             ) else set()
                             self.assertEqual(found, holders)
 
-                @authorization_required(Desk, PERM, conditions=('no_room',))
+                @permission_required(Desk, PERM, conditions=('no_room',))
                 def roomless(request, pk):
                     return HttpResponse('ok')
 
@@ -541,7 +541,7 @@ class UnknownEntryTests(TransactionTestCase):
                     for person in (ada, ben):
                         with self.subTest(name=name, who=person.username):
                             listed = set(Room.objects.permitted(
-                                code, person, conditions=(name,),
+                                person, code, conditions=(name,),
                             ).values_list('pk', flat=True))
                             self.assertEqual(listed, wanted)
                             for room in (null_room, dangling_room, linked, stored_null):
@@ -683,7 +683,7 @@ class UnknownEntryTests(TransactionTestCase):
             ), override_settings(AUTHENTICATION_BACKENDS=(BACKEND,)):
                 for code, wanted in expected.items():
                     listed = set(Desk.objects.permitted(
-                        PERM, alice, conditions=(code,),
+                        alice, PERM, conditions=(code,),
                     ).values_list('pk', flat=True))
                     self.assertEqual(listed, wanted, code)
 
@@ -694,7 +694,7 @@ class UnknownEntryTests(TransactionTestCase):
         without a user binding. An object comparison still runs. A user
         field cannot. ``Reachable`` on a permission attribute is rejected
         at registration. ``permission.name`` is rejected there too: a
-        string inquiry cannot read it, so it is not stored. A permission
+        string check cannot read it, so it is not stored. A permission
         row is the pk for a bare ``p``, and a real column for
         ``p.codename``. ``app_label`` agrees for a row and a codename.
         Two function grants compare and hash by that tree.
@@ -780,25 +780,25 @@ class UnknownEntryTests(TransactionTestCase):
             self.assertNotIn('user', skipped)
             row_bindings = _filter_bindings(Note, alice, change, User)
             string_bindings = _filter_bindings(Note, alice, PERM, User)
-            same = GrantPredicate(coalesced, row_bindings)
-            copy = GrantPredicate(coalesced, row_bindings)
-            other = GrantPredicate(lowered, row_bindings)
+            same = PermissionPredicate(coalesced, row_bindings)
+            copy = PermissionPredicate(coalesced, row_bindings)
+            other = PermissionPredicate(lowered, row_bindings)
             self.assertEqual(same, copy)
             self.assertEqual(hash(same), hash(copy))
             self.assertEqual(len({same, copy}), 1)
             self.assertNotEqual(same, other)
             self.assertEqual(len({same, other}), 2)
-            self.assertNotEqual(same, GrantPredicate(coalesced, string_bindings))
+            self.assertNotEqual(same, PermissionPredicate(coalesced, string_bindings))
             self.assertIs(same.__eq__(object()), NotImplemented)
             self.assertIs(same == object(), False)
             with published_class_catalog(
                 _DeskBackend, factory,
             ), override_settings(AUTHENTICATION_BACKENDS=(BACKEND,)):
                 listed = set(Note.objects.permitted(
-                    PERM, alice, conditions=('lower_kept',),
+                    alice, PERM, conditions=('lower_kept',),
                 ).values_list('pk', flat=True))
                 coal = set(Note.objects.permitted(
-                    PERM, alice, conditions=('coal_kept',),
+                    alice, PERM, conditions=('coal_kept',),
                 ).values_list('pk', flat=True))
                 self.assertEqual(listed, {upper_note.pk})
                 self.assertNotIn(lower_note.pk, listed)
@@ -806,9 +806,9 @@ class UnknownEntryTests(TransactionTestCase):
                 self.assertEqual(
                     set((
                         Note.objects.permitted(
-                            PERM, alice, conditions=('lower_kept',),
+                            alice, PERM, conditions=('lower_kept',),
                         ) | Note.objects.permitted(
-                            PERM, alice, conditions=('coal_kept',),
+                            alice, PERM, conditions=('coal_kept',),
                         )
                     ).values_list('pk', flat=True)),
                     {upper_note.pk, blank_note.pk},
@@ -820,7 +820,7 @@ class UnknownEntryTests(TransactionTestCase):
                 self.assertIn('must be saved', str(raised.exception))
                 with self.assertRaises(ValueError) as raised:
                     list(Note.objects.permitted(
-                        PERM, unsaved, conditions=('label_kept',),
+                        unsaved, PERM, conditions=('label_kept',),
                     ))
                 self.assertIn('must be saved', str(raised.exception))
                 self.assertEqual(set(Note.objects.filter(compile_to_q(
@@ -848,13 +848,13 @@ class UnknownEntryTests(TransactionTestCase):
                 self.assertTrue(alice.has_perm('%s:by_app' % PERM, upper_note))
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        change, alice, conditions=('by_app',),
+                        alice, change, conditions=('by_app',),
                     ).values_list('pk', flat=True)),
                     {upper_note.pk, lower_note.pk, blank_note.pk},
                 )
                 self.assertEqual(
                     set(Note.objects.permitted(
-                        PERM, alice, conditions=('by_app',),
+                        alice, PERM, conditions=('by_app',),
                     ).values_list('pk', flat=True)),
                     {upper_note.pk, lower_note.pk, blank_note.pk},
                 )
@@ -992,7 +992,7 @@ class EntryPointParityTests(TransactionTestCase):
 
     The via seed and the next walked user use one hop predicate. A
     named filter that mixes a scalar comparison with ``.contains()``
-    uses that same predicate. A delegated inquiry comparison keeps the
+    uses that same predicate. A delegated check comparison keeps the
     old bind and still agrees at the grant.
     """
 
@@ -1049,7 +1049,7 @@ class EntryPointParityTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'parity_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -1309,7 +1309,7 @@ class EntryPointParityTests(TransactionTestCase):
                                 via=('holder__via_manager', 8),
                             )
 
-    def test_inquiry_null_and_contains_agree(self):
+    def test_check_null_and_contains_agree(self):
         User = get_user_model()
 
         class Folder(models.Model):
@@ -1319,7 +1319,7 @@ class EntryPointParityTests(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'parity_inq_folder'
 
-        class TaskQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class TaskQuerySet(PermittedQuerySet):
             pass
 
         class Task(PermittedUsersMixin, models.Model):
@@ -1373,12 +1373,12 @@ class EntryPointParityTests(TransactionTestCase):
             change = Permission.objects.create(
                 content_type=ContentType.objects.get_for_model(Task),
                 codename='change_parityinq',
-                name='Can change parity inquiry',
+                name='Can change parity check',
             )
             other = Permission.objects.create(
                 content_type=ContentType.objects.get_for_model(Task),
                 codename='view_parityinq',
-                name='Can view parity inquiry',
+                name='Can view parity check',
             )
             ada = User.objects.create_user('inq-ada', password='x')
             bob = User.objects.create_user('inq-bob', password='x')
@@ -1453,7 +1453,7 @@ class EntryPointParityTests(TransactionTestCase):
         ):
             has = user.has_perm(filtered, task)
             permitted = task.pk in set(task.__class__.objects.permitted(
-                code, user, conditions=conditions,
+                user, code, conditions=conditions,
             ).values_list('pk', flat=True))
             reached = task.get_permitted_users(filtered).filter(
                 pk=user.pk,
@@ -1463,7 +1463,7 @@ class EntryPointParityTests(TransactionTestCase):
                 content=task.__class__, conditions=conditions,
             ).values_list('pk', flat=True))
 
-            @authorization_required(
+            @permission_required(
                 task.__class__, code, conditions=conditions,
             )
             def guarded(request, pk):

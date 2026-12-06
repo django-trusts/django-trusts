@@ -20,10 +20,10 @@ from tests.core.test_issue147.test_sql_export import (
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
 from tests.support import published_class_catalog
-from trusts.inspect.format import _format_policy_sql
+from trusts.inspect.format import _format_lockfile_sql
 from trusts.inspect.snapshot import (
     CONVENTIONAL_LOCKFILE_NAME,
-    render_policy_sql_bytes,
+    render_lockfile,
 )
 from trusts.models import PermittedQuerySet, PermittedUsersMixin
 
@@ -33,7 +33,7 @@ _CODENAME = 'change_document'
 
 
 def _runtime_value(token, *, user, content, permission):
-    """Value one lockfile token takes in this inquiry."""
+    """Value one lockfile token takes in this check."""
     if token == '$user.id':
         return user.pk
     if token == '$content.id':
@@ -57,7 +57,7 @@ def _runtime_value(token, *, user, content, permission):
 def _where_clause(query):
     """The ``WHERE`` text of one compiled statement."""
     sql, _params = query.get_compiler(using='default').as_sql()
-    formatted = _format_policy_sql(sql)
+    formatted = _format_lockfile_sql(sql)
     marker = '\nWHERE '
     start = formatted.find(marker)
     if start < 0:
@@ -116,7 +116,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             editor.delete_model(DocumentPermission)
             editor.delete_model(Document)
 
-    def test_string_and_permission_inquiries_match_the_lockfile_row(self):
+    def test_string_and_permission_checks_match_the_lockfile_row(self):
         User = get_user_model()
         user = User.objects.create_user('lock-permission', password='x')
         doc = Document.objects.create(title='specs', confidential=False)
@@ -124,7 +124,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         golden = yaml.safe_load(GOLDEN_SQLITE)['backends'][0]['contents'][0]
         with published_class_catalog(DocumentBackend, _document_handle()) as catalog:
             del catalog
-            content = DocumentBackend().policy_document()['backends'][0]['contents'][0]
+            content = DocumentBackend().build_lockfile()['backends'][0]['contents'][0]
             cases = (
                 (
                     'has_perm',
@@ -133,7 +133,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
                 (
                     'permitted',
                     lambda: list(PermittedQuerySet(model=Document).permitted(
-                        _CODE, user, backend=DOCUMENT_BACKEND,
+                        user, _CODE, backend=DOCUMENT_BACKEND,
                     )),
                 ),
                 (
@@ -148,10 +148,10 @@ class ExecutedEqualsLockTest(TransactionTestCase):
                     self.assertEqual(content[key], golden[key])
                     self._matches(content[key], run, user, doc, permission)
             permitted_string = list(PermittedQuerySet(model=Document).permitted(
-                _CODE, user, backend=DOCUMENT_BACKEND,
+                user, _CODE, backend=DOCUMENT_BACKEND,
             ))
             permitted_object = list(PermittedQuerySet(model=Document).permitted(
-                permission, user, backend=DOCUMENT_BACKEND,
+                user, permission, backend=DOCUMENT_BACKEND,
             ))
             self.assertEqual(permitted_string, permitted_object)
             users_string = list(PermittedUsersMixin.get_permitted_users(
@@ -163,10 +163,10 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             self.assertEqual(users_string, users_object)
             self._binding_differs(
                 lambda: list(PermittedQuerySet(model=Document).permitted(
-                    _CODE, user, backend=DOCUMENT_BACKEND,
+                    user, _CODE, backend=DOCUMENT_BACKEND,
                 )),
                 lambda: list(PermittedQuerySet(model=Document).permitted(
-                    permission, user, backend=DOCUMENT_BACKEND,
+                    user, permission, backend=DOCUMENT_BACKEND,
                 )),
             )
             named = content['named_filters'][0]
@@ -181,17 +181,17 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             self._matches(
                 named['permitted'],
                 lambda: list(PermittedQuerySet(model=Document).permitted(
-                    _CODE, user, conditions=('non_confidential',),
+                    user, _CODE, conditions=('non_confidential',),
                     backend=DOCUMENT_BACKEND,
                 )),
                 user, doc, permission,
             )
             named_string = list(PermittedQuerySet(model=Document).permitted(
-                _CODE, user, conditions=('non_confidential',),
+                user, _CODE, conditions=('non_confidential',),
                 backend=DOCUMENT_BACKEND,
             ))
             named_object = list(PermittedQuerySet(model=Document).permitted(
-                permission, user, conditions=('non_confidential',),
+                user, permission, conditions=('non_confidential',),
                 backend=DOCUMENT_BACKEND,
             ))
             self.assertEqual(named_string, named_object)
@@ -203,7 +203,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         with published_class_catalog(DocumentBackend, _document_handle()):
             def permitted(skip):
                 return lambda: list(PermittedQuerySet(model=Document).permitted(
-                    _CODE, user, conditions=('non_confidential',),
+                    user, _CODE, conditions=('non_confidential',),
                     backend=DOCUMENT_BACKEND, skip_is_active=skip,
                 ))
             self._skip_changes_one_param(permitted(False), permitted(True))
@@ -226,9 +226,9 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         self.assertIs(params_off[diffs[0]], False)
         self.assertIs(params_on[diffs[0]], True)
 
-    def test_all_match_negation_is_the_locked_grant(self):
+    def test_all_match_negation_is_the_locked_permission(self):
         from trusts.plan.aggregates import _bound_all_match
-        from trusts.plan.contents import _compile_granted
+        from trusts.plan.contents import _compile_permission_q
         User = get_user_model()
         user = User(pk=7, is_active=True, username='grant')
         user._state.adding = False
@@ -237,7 +237,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         with published_class_catalog(DocumentBackend, _document_handle()) as catalog:
             subject = Document.objects.all()
             _denied, values = catalog._resolve_skipped(user, {})
-            granted = _compile_granted(
+            granted = _compile_permission_q(
                 catalog, subject, user, permission,
                 kind='complete', skipped=values,
             )
@@ -248,7 +248,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
             self.assertIsNotNone(granted)
             self.assertIsNotNone(bound)
             _queryset, grant_q = bound
-            locked = catalog._question_content_grant(Document, user, permission)
+            locked = catalog._question_permitted(Document, user, permission)
             grant_where = _where_clause(Document.objects.filter(grant_q).query)
             locked_where = _where_clause(locked.query)
             negated_where = _where_clause(Document.objects.filter(~grant_q).query)
@@ -259,7 +259,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
         statements = _statements(run)
         self.assertEqual(len(statements), 1)
         sql, params = statements[0]
-        self.assertEqual(_format_policy_sql(sql), row['sql'])
+        self.assertEqual(_format_lockfile_sql(sql), row['sql'])
         expected = tuple(
             _runtime_value(token, user=user, content=doc, permission=permission)
             for token in row['params']
@@ -277,7 +277,7 @@ class ExecutedEqualsLockTest(TransactionTestCase):
 class LockRoundTripTest(SimpleTestCase):
 
     def test_e009_accepts_the_rendered_rows(self):
-        payload = render_policy_sql_bytes()
+        payload = render_lockfile()
         document = yaml.safe_load(payload)
         rows = [
             content
@@ -297,8 +297,8 @@ class LockRoundTripTest(SimpleTestCase):
             target = Path(tmp) / CONVENTIONAL_LOCKFILE_NAME
             target.write_bytes(payload)
             with override_settings(
-                TRUSTS_POLICY_LOCKFILE=str(target),
-                TRUSTS_POLICY_DATABASE=None,
+                TRUSTS_LOCKFILE=str(target),
+                TRUSTS_LOCKFILE_DATABASE=None,
             ):
                 self.assertEqual(_e009(), [])
                 target.write_bytes(payload.replace(

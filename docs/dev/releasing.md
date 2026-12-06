@@ -117,7 +117,7 @@ companion, record whether it changed or the Core delta can affect it;
 only those companions are in the promotion set. Confirm the recorded
 default head of every unchanged and unaffected companion. Start later
 RCs from the previous release tag and review the delta. Do not reopen
-historical architecture reviews or one-off proofs unless that surface
+historical architecture reviews or one-off proofs unless that API
 changed.
 
 A failed **relevant** existing check blocks the release. Absence of a

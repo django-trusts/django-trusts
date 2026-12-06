@@ -449,7 +449,7 @@ class SavedInstanceConditionTest(TransactionTestCase):
                                     held = user.has_perm(filtered, row)
                                 with CaptureQueriesContext(connection) as via_queries:
                                     via = SavedNote.objects.permitted(
-                                        PERM_151, user, conditions=(code,),
+                                        user, PERM_151, conditions=(code,),
                                     ).filter(pk=row.pk).exists()
                                 self.assertEqual(
                                     len(held_queries), len(via_queries),
@@ -510,7 +510,7 @@ class SavedInstanceConditionTest(TransactionTestCase):
                     ))
                 with self.assertNumQueries(1):
                     via = SavedNote.objects.permitted(
-                        PERM_151, dormant, conditions=('blank',),
+                        dormant, PERM_151, conditions=('blank',),
                         skip_is_active=True,
                     ).filter(pk=blank.pk).exists()
                 self.assertTrue(via)

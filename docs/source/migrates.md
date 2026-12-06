@@ -1,8 +1,8 @@
 # Migrating from django-trusts 1.0 to 1.1
 
 This guide records only changes from a released version that require
-applications to change their code, settings, or data when they upgrade. A
-surface that was previously refused and is now supported does not need an
+applications to change their code, settings, or data when they upgrade. An
+API that was previously refused and is now supported does not need an
 entry, because no application could have depended on it. It is not a
 development log. New features and changes that require no application action
 belong in [What's new](whats-new.md); development history belongs in
@@ -10,14 +10,14 @@ belong in [What's new](whats-new.md); development history belongs in
 
 ## Request-time input fails closed
 
-`.authorized()` and `filter_by_permitted_content` return an empty queryset
+`.permitted()` and `filter_by_permitted_content` return an empty queryset
 when the caller passes the wrong kind of object. Registration and
 `ready()` still raise `TrustsConfigurationError`.
 
 | | Old | New |
 | --- | --- | --- |
-| `.authorized(user, permission)` when `permission` is not a model instance | `TrustsConfigurationError` (`permission must be a model instance`) | empty queryset |
-| `.authorized(user, permission)` when `user` is not a model instance | `TrustsConfigurationError` (`user must be a model instance`) | empty queryset |
+| `.permitted(user, permission)` when `permission` is not a permission string or a saved permission | `TrustsConfigurationError` on `.authorized(user, permission)` (`permission must be a model instance`) | empty queryset |
+| `.permitted(user, permission)` when `user` is not a model instance | `TrustsConfigurationError` on `.authorized(user, permission)` (`user must be a model instance`) | empty queryset |
 | `filter_authorized_scopes` when the queryset is not a `QuerySet`, or `user` or `permission` is not a model instance | `TrustsConfigurationError` | `filter_by_permitted_content` returns an empty queryset |
 
 Migration-bot checklist:
@@ -42,7 +42,7 @@ handled and test the permissions they should grant after upgrading. See
 `PermissionConditionError` is now the only condition error, and it is a
 `TrustsConfigurationError`. `register(condition=...)`, named filters, and
 user rules raise it for every unsupported operator, unsupported node, and
-missing field. The messages name the surface, for example
+missing field. The messages name the API, for example
 "'|' is not supported in a relation condition."
 Named filters use the [supported lambda expressions](index.rst#supported-lambda-expressions).
 
@@ -90,12 +90,12 @@ Migration-bot checklist:
 ## Test-only names removed
 
 These names were importable and unused by the authorization runtime.
-Use the public inquiry methods instead.
+Use the public check methods instead.
 
 | | Old | New |
 | --- | --- | --- |
 | Permission rows | `RelationPlan.common_permissions(user, content)` | `user.get_all_permissions(content)` |
-| Condition object check | `ConditionRegistry.evaluate_permission_condition(...)` | `qs.permitted(permission, user, conditions=(code,))` |
+| Condition object check | `ConditionRegistry.evaluate_permission_condition(...)` | `qs.permitted(user, permission, conditions=(code,))` |
 | Compiler failure type | `TrustsCompilerError` | `TrustsConfigurationError` |
 
 Migration-bot checklist:
@@ -145,14 +145,14 @@ from `ready()`.
 | `permission_condition_met` | Method on `TrustModelBackendMixin`. `has_perm` called it for a `:condition` on one object. | Removed. An override on the backend subclass is not called. |
 | Config does not extend the mixin | Ownership was `trusts_backend_paths` on `TrustsImplementationConfig` | Constructing the backend does not check the mixin. `manage.py check` reports `trusts.E012` when that app config has no `get_or_create_config` (`Extend TrustsConfigMixin on the app config.` or `Move the backend into an app whose config extends TrustsConfigMixin.`). |
 | Backend does not construct | Import or construction failure inside `ready()` | `trusts.E011`: `Authentication backend %s could not be built`. Hint: `Fix AUTHENTICATION_BACKENDS so the backend constructs.` |
-| Queryset classes | `from trusts.query import AuthorizedQuerySet, AuthorizedManagerMixin, AuthorizedManager` | `from trusts.models import AuthorizedQuerySet, AuthorizedManagerMixin, AuthorizedManager`. `trusts.query` is gone. |
+| Queryset classes | `from trusts.query import AuthorizedQuerySet, AuthorizedManagerMixin, AuthorizedManager` | `from trusts.models import PermittedQuerySet, PermittedQuerySetMixin, PermittedManager`. `trusts.query` is gone. The `Authorized*` names are removed. |
 | `is_active_principal` | `trusts.query.is_active_principal` | Removed with that module. |
 | `is_active` | The backend denied inactive users itself, through `is_active_principal`, on `has_perm`, `get_all_permissions`, and `get_group_permissions` | The default user condition is `is_active`. Replace or remove it with `registry.set_user_condition(...)` before `register()`. See [User conditions and overrides](index.rst#user-conditions-and-overrides). Anonymous and unauthenticated users are still denied. |
 | `has_perm` permission string | `parse_perm_code` raises `ValueError` when the string cannot be split. A non-string raises `AttributeError`. | `False` |
 | Backend compiler | `query_compiler = PlanQueryCompiler()` on the backend class. `compiler_for_class` required `complete_exists` and `group_exists`. | An optional `query_compiler` belongs on the backend class (`None` uses the default). `QueryCompiler`, `PlanQueryCompiler`, and `compiler_for_class` are not importable. |
 | Compiler check | `trusts.E004` from `check_query_compilers` | Removed. Drop `trusts.E004` from `SILENCED_SYSTEM_CHECKS`. |
 | Family override | `_authorization_family` on `TrustsImplementationConfig` | `family` on the backend class (default `'relationship'`) |
-| `authorization_required` when no listed backend has a registration for the model, or the selected condition names are not owned | `TrustsConfigurationError` at request time for a missing registration or condition | `PermissionDenied` when the row exists, `Http404` when it does not. A backend that did not register the model, or that does not own every selected name, contributes nothing and does not raise. The result is an empty queryset. `trusts.E008` is removed. There is no system check for decorator condition names. |
+| `permission_required` (was `authorization_required`) when no listed backend has a registration for the model, or the selected condition names are not owned | `TrustsConfigurationError` at request time for a missing registration or condition | `PermissionDenied` when the row exists, `Http404` when it does not. A backend that did not register the model, or that does not own every selected name, contributes nothing and does not raise. The result is an empty queryset. `trusts.E008` is removed. There is no system check for decorator condition names. |
 
 ```python
 # Old
@@ -271,13 +271,13 @@ Migration-bot checklist:
 
 | | 1.0.0 | 1.1.0 |
 | --- | --- | --- |
-| Permission row used on a different model than `Permission.content_type`, including a group that contains both | Grant on `has_perm`, enumeration, and `.authorized()` that matched `permission_id` only | Denial: `False` / empty. The shared grant joins `content_type` and requires the protected object's `app_label` and `model` |
-| `authorization_required` for that pair | Already `PermissionDenied` for an ordinary user | Same denial |
+| Permission row used on a different model than `Permission.content_type`, including a group that contains both | Grant on `has_perm`, enumeration, and `.authorized()` that matched `permission_id` only | Denial: `False` / empty on `has_perm`, enumeration, and `.permitted()`. The shared grant joins `content_type` and requires the protected object's `app_label` and `model` |
+| `permission_required` (was `authorization_required`) for that pair | Already `PermissionDenied` for an ordinary user | Same denial |
 | Same-model grant, including a custom codename that does not end with the model name | Grant on instance projections | Unchanged grant |
 | Permission terminal that is not `auth.Permission`, including a custom model with a `content_type` foreign key | Primary-key identity | Unchanged |
 
 For an ordinary owner of one organization, the shared owner group used to
-grant both content types on both objects. Enumeration and `.authorized()`
+grant both content types on both objects. Enumeration and `.permitted()`
 follow the same split: the crossed permission drops out, and the same-model
 permission stays.
 
@@ -308,52 +308,45 @@ Migration-bot checklist:
 - `authorization_required(`
 - `content_type`
 
-## Permitted content queryset (#270)
+## Permission check and content-list query (#302)
 
-`1.0.0 → 1.1.0`. No public content-list `.permitted()` is 1.0.0 behavior.
-`queryset.permitted(permission, user, conditions=())` is 1.1.0 behavior.
+`1.0.0 → 1.1.0`. There is no alias. rc1 is not a release, so none of
+these names exist under an rc1 spelling.
 
 | | 1.0.0 | 1.1.0 |
 | --- | --- | --- |
-| Content rows one user may access for one permission | Resolve an `auth.Permission` row, then `.authorized(user, permission)` | `queryset.permitted(permission, user, conditions=())` |
-| Chained queryset | The list method is not on `QuerySet` | `Repository.objects.filter(...).permitted(...)` when the queryset mixes in `PermittedQuerySetMixin` and is supplied with `as_manager()` or `from_queryset` |
-| Attachment names | `AuthorizedQuerySet`, `AuthorizedManagerMixin`, `AuthorizedManager` | Those names stay. Add `PermittedQuerySetMixin`, `PermittedQuerySet`, and `PermittedManager` |
-| `.authorized(user, permission, extra_q=None)` | Instance projection, any registered terminal | Retained. User conditions and overrides apply; not routed through `.permitted` validation |
-| Well-formed permission for another content type | Denial on the instance projection when the row's content type does not match | Empty `.permitted()` queryset |
+| View guard | `authorization_required(model, permission, conditions=(), backend=None, **skip_flags)` from `trusts.decorators` | `permission_required(...)` with the same arguments, from `trusts.decorators` |
+| Content-list query | `.authorized(user, permission, ...)` and `.permitted(permission, user, ...)` | `.permitted(user, permission, conditions=(), *, extra_q=None, backend=None, **skip_flags)` |
+| Queryset classes | `AuthorizedQuerySet`, `AuthorizedManagerMixin`, `AuthorizedManager` | Removed. `PermittedQuerySet`, `PermittedQuerySetMixin`, and `PermittedManager` |
+| Row filter | `filter_authorized(...)` | `filter_permitted(queryset, user, permission, ...)` |
+| Chained queryset | The list method is not on `QuerySet` | `Repository.objects.filter(...).permitted(user, permission)` when the queryset mixes in `PermittedQuerySetMixin` and is supplied with `as_manager()` or `from_queryset` |
 
-New code should use `.permitted()`. For user checks and audit options, see
-[User conditions and overrides](index.rst#user-conditions-and-overrides).
-Zero's `ContentQuerySet.permitted(perm, user)` retains its permission codec.
+Zero's legacy `permission_required(perm, **fieldlookups)` is a separate decorator. Import it from `trusts.zero.decorators`, not `trusts.decorators`. `User.objects.permitted(content, perm)` is unchanged. Zero's `ContentQuerySet.permitted(perm, user)` keeps its permission-first argument order.
 
 ```python
 # Old
-change = Permission.objects.get(
-    content_type__app_label="documents",
-    content_type__model="document",
-    codename="change_document",
-)
-Document.objects.authorized(user, change)
+Document.objects.authorized(user, "documents.change_document")
+Document.objects.permitted("documents.change_document", user)
 
 # New
-Document.objects.permitted("documents.change_document", user)
+Document.objects.permitted(user, "documents.change_document")
 ```
 
 Migration-bot checklist:
 
-- `PermittedQuerySetMixin`
-- `PermittedQuerySet`
-- `PermittedManager`
-- `.permitted(`
-- `conditions=`
+- `authorization_required(`
 - `.authorized(`
-- `from_queryset`
-- `as_manager()`
+- `AuthorizedQuerySet`
+- `AuthorizedManagerMixin`
+- `AuthorizedManager`
+- `filter_authorized(`
+- `.permitted(`
 
 ## Unused `get_short_model_name` helper (#217)
 
 | | Old | New |
 | --- | --- | --- |
-| `trusts.utils.get_short_model_name` | Existed on the historical/pre-1.0 surface | schema-neutral django-trusts does not provide it |
+| `trusts.utils.get_short_model_name` | Existed on the historical/pre-1.0 API | schema-neutral django-trusts does not provide it |
 
 0.x applications must follow [django-trusts-zero's migration guide](https://github.com/django-trusts/django-trusts-zero/blob/dev/migrates.md); django-trusts offers no replacement recipe. Detailed Old-behavior, replacement, and casing guidance are on [django-trusts-zero#39](https://github.com/django-trusts/django-trusts-zero/pull/39).
 
@@ -428,23 +421,22 @@ Migration-bot checklist:
 
 ## Application-owned AuthorizedManagerMixin (#209)
 
-| | Old | New |
-| --- | --- | --- |
-| Authorized manager | Use the concrete `AuthorizedManager`, or duplicate `.authorized()` in an application manager | Optionally mix `AuthorizedManagerMixin` into the application-owned manager while retaining its behavior |
-
-No mandatory consumer change. `AuthorizedManager` remains supported.
+`AuthorizedManagerMixin` and `AuthorizedManager` are removed. Mix
+`PermittedQuerySetMixin` into the queryset and expose it with
+`as_manager()` or `Manager.from_queryset`. See
+[Permission check and content-list query](#permission-check-and-content-list-query).
 
 Migration-bot checklist:
 
 - `AuthorizedManager(`
-- custom manager definitions
-- application-owned `authorized(` methods
+- `AuthorizedManagerMixin`
+- `.authorized(`
 
-## Permission inquiry from content to users (#255)
+## Permission check from content to users (#255)
 
 | | Old | New |
 | --- | --- | --- |
-| Users who hold one permission on one content object | No public inquiry for users from content | `content.get_permitted_users(perm)` from `PermittedUsersMixin`. Optionally `User.objects.permitted(content, perm)` from `PermittedUsersManagerMixin` on the application's existing user manager |
+| Users who hold one permission on one content object | No public check for users from content | `content.get_permitted_users(perm)` from `PermittedUsersMixin`. Optionally `User.objects.permitted(content, perm)` from `PermittedUsersManagerMixin` on the application's existing user manager |
 
 No mandatory consumer change to adopt this adapter. Stock `auth.User` does not
 grow the manager method, and a content manager still returns content rows.

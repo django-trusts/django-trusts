@@ -1,8 +1,8 @@
-"""Register checks, condition agreement, and fail-closed inquiries.
+"""Register checks, condition agreement, and fail-closed checks.
 
 These cases exercise paths the kernel suite did not reach: rejected
 ``register()`` shapes, named filters on permission and user fields,
-reverse-inquiry agreement, a catalog-less backend, and bind-once when
+reverse-query agreement, a catalog-less backend, and bind-once when
 the query shape is not one this pass rewrites.
 """
 
@@ -29,7 +29,7 @@ from tests.support import (
     built_catalog,
     compiler,
     published_class_catalog,
-    render_configured_policy,
+    render_configured_lockfile,
 )
 from trusts.backends import Recorder, TrustModelBackendMixin
 from trusts.compile.compilers import RegistrationListener
@@ -53,14 +53,14 @@ from trusts.inspect.checks import (
 )
 from trusts.plan.grammar import Symbol
 from trusts.plan.hops import concrete_model, content_model, require_instance
-from trusts.inspect.yaml import PolicyYamlError, dump_policy_yaml
+from trusts.inspect.yaml import LockfileYamlError, dump_lockfile_yaml
 from trusts.inspect.snapshot import (
-    check_policy_sql_lockfile,
+    check_lockfile,
     resolve_lockfile_path,
-    write_policy_lock,
+    write_lockfile,
 )
 from trusts.models import (
-    AuthorizedQuerySet,
+    PermittedQuerySet,
     PermittedQuerySetMixin,
     PermittedUsersMixin,
 )
@@ -115,8 +115,8 @@ class BuilderSurfaceTest(SimpleTestCase):
         with self.assertRaises(PermissionConditionError):
             row.title.__rand__(1)
 
-    def test_policy_yaml_spells_floats_and_rejects_the_rest(self):
-        spelled = dump_policy_yaml({'n': 1e16, 'z': 0.0, 'neg': -0.0, 'one': 1.0})
+    def test_lockfile_yaml_spells_floats_and_rejects_the_rest(self):
+        spelled = dump_lockfile_yaml({'n': 1e16, 'z': 0.0, 'neg': -0.0, 'one': 1.0})
         self.assertIn(b'1.0e+16', spelled)
         self.assertIn(b'-0.0', spelled)
         self.assertTrue(spelled.endswith(b'\n'))
@@ -128,13 +128,13 @@ class BuilderSurfaceTest(SimpleTestCase):
         )
         for document in refused:
             with self.subTest(document=document):
-                with self.assertRaises(PolicyYamlError):
-                    dump_policy_yaml(document)
-        with self.assertRaisesRegex(PolicyYamlError, 'must be a list'):
-            dump_policy_yaml({'params': 'no'})
-        with self.assertRaisesRegex(PolicyYamlError, 'plain identifier'):
-            dump_policy_yaml({'user': {'bad-key': 1}})
-        spelled = dump_policy_yaml({
+                with self.assertRaises(LockfileYamlError):
+                    dump_lockfile_yaml(document)
+        with self.assertRaisesRegex(LockfileYamlError, 'must be a list'):
+            dump_lockfile_yaml({'params': 'no'})
+        with self.assertRaisesRegex(LockfileYamlError, 'plain identifier'):
+            dump_lockfile_yaml({'user': {'bad-key': 1}})
+        spelled = dump_lockfile_yaml({
             'params': ['$user.id', 1],
             'user': {'id': 1},
             'sql': 'SELECT 1',
@@ -184,7 +184,7 @@ class BuilderSurfaceTest(SimpleTestCase):
 
 
 class _GapBackend(TrustModelBackendMixin, ModelBackend):
-    """Mixin backend with no app catalog. Every inquiry denies."""
+    """Mixin backend with no app catalog. Every check denies."""
 
 
 class MixinRequiredBackend(ModelBackend):
@@ -341,7 +341,7 @@ class RegisterRejectionTest(SimpleTestCase):
                 'delegate': 'delegate',
                 'sponsor': 'sponsor',
                 'content': 'node',
-                'condition': lambda row, inquiry, extra: row.delegate == row.sponsor,
+                'condition': lambda row, check, extra: row.delegate == row.sponsor,
             }, 'one or two'),
             ('zero-args', {
                 'trust': self.Bridge,
@@ -792,7 +792,7 @@ _Outside.__module__ = 'not_installed.backends'
 class UncatalogedBackendTest(TestCase):
     """A mixin backend with no catalog does not grant."""
 
-    def test_every_inquiry_is_empty(self):
+    def test_every_check_is_empty(self):
         User = get_user_model()
         backend = _Outside()
         user = User(pk=1)
@@ -801,8 +801,8 @@ class UncatalogedBackendTest(TestCase):
         self.assertEqual(backend.get_all_permissions(user, user), set())
         self.assertEqual(backend.get_group_permissions(user, user), set())
         self.assertIsNone(backend.permitted_users_predicate(user, 'auth.view_user'))
-        self.assertIsNone(backend.authorized_grant_q(User.objects.none(), user, user))
-        self.assertIsNone(backend.permitted_grant_q(
+        self.assertIsNone(backend.complete_permission_q(User.objects.none(), user, user))
+        self.assertIsNone(backend.permitted_permission_q(
             User.objects.none(), user, 'auth.view_user',
         ))
         self.assertEqual(
@@ -819,7 +819,7 @@ class UncatalogedBackendTest(TestCase):
             )),
             [],
         )
-        document = backend.policy_document()
+        document = backend.build_lockfile()
         self.assertEqual(document['backends'], [])
 
 
@@ -1296,18 +1296,18 @@ class MissingDeclarationCheckTest(SimpleTestCase):
         ))
 
 
-class PolicyLockPermissionTest(SimpleTestCase):
+class LockfilePermissionTest(SimpleTestCase):
     """An unreadable lock path fails closed and does not write."""
 
     def test_unreadable_parent_is_permission_denied(self):
         parent = Path(tempfile.mkdtemp(prefix='trusts-lock-'))
-        target = parent / 'policy.lock.yaml'
+        target = parent / 'trusts.lock.yaml'
         try:
             os.chmod(parent, 0)
             location = resolve_lockfile_path(override=str(target))
             self.assertEqual(location.state, 'permission')
             with self.assertRaisesRegex(TrustsConfigurationError, 'permission denied'):
-                write_policy_lock(b'lock: 1\n', override=str(target))
+                write_lockfile(b'lock: 1\n', override=str(target))
         finally:
             os.chmod(parent, stat.S_IRWXU)
             self.assertFalse(target.exists())
@@ -1315,31 +1315,31 @@ class PolicyLockPermissionTest(SimpleTestCase):
 
     def test_lock_paths_fail_closed_until_the_parent_is_a_directory(self):
         parent = Path(tempfile.mkdtemp(prefix='trusts-lock-'))
-        target = parent / 'policy.lock.yaml'
+        target = parent / 'trusts.lock.yaml'
         try:
             with self.assertRaises(TypeError):
-                write_policy_lock('not-bytes', override=str(target))
+                write_lockfile('not-bytes', override=str(target))
             for bad in (True, 5, 'relative.lock', Path('relative.lock')):
                 with self.subTest(bad=bad):
                     with self.assertRaises(TrustsConfigurationError):
                         resolve_lockfile_path(override=bad)
-            missing = parent / 'absent' / 'policy.lock.yaml'
+            missing = parent / 'absent' / 'trusts.lock.yaml'
             with self.assertRaisesRegex(TrustsConfigurationError, 'missing'):
-                write_policy_lock(b'lock: 1\n', override=str(missing))
+                write_lockfile(b'lock: 1\n', override=str(missing))
             blocker = parent / 'not-a-dir'
             blocker.write_text('file')
-            nested = blocker / 'policy.lock.yaml'
+            nested = blocker / 'trusts.lock.yaml'
             with self.assertRaisesRegex(TrustsConfigurationError, 'not a directory'):
-                write_policy_lock(b'lock: 1\n', override=str(nested))
-            written = write_policy_lock(b'lock: 1\n', override=str(target))
+                write_lockfile(b'lock: 1\n', override=str(nested))
+            written = write_lockfile(b'lock: 1\n', override=str(target))
             self.assertEqual(written, target)
             self.assertEqual(target.read_bytes(), b'lock: 1\n')
-            again = write_policy_lock(b'lock: 2\n', override=str(target))
+            again = write_lockfile(b'lock: 2\n', override=str(target))
             self.assertEqual(again.read_bytes(), b'lock: 2\n')
             target.unlink()
             target.mkdir()
             with self.assertRaisesRegex(TrustsConfigurationError, 'directory'):
-                write_policy_lock(b'lock: 3\n', override=str(target))
+                write_lockfile(b'lock: 3\n', override=str(target))
         finally:
             if target.is_dir():
                 target.rmdir()
@@ -1351,43 +1351,43 @@ class PolicyLockPermissionTest(SimpleTestCase):
             parent.rmdir()
 
     def test_relative_base_dir_requires_an_explicit_lock_path(self):
-        from trusts.inspect.snapshot import resolve_policy_database
+        from trusts.inspect.snapshot import resolve_lockfile_database
 
-        with override_settings(BASE_DIR='relative', TRUSTS_POLICY_LOCKFILE=None):
+        with override_settings(BASE_DIR='relative', TRUSTS_LOCKFILE=None):
             with self.assertRaisesRegex(TrustsConfigurationError, 'BASE_DIR'):
                 resolve_lockfile_path()
-        with override_settings(TRUSTS_POLICY_DATABASE='missing-alias'):
+        with override_settings(TRUSTS_LOCKFILE_DATABASE='missing-alias'):
             with self.assertRaisesRegex(TrustsConfigurationError, 'DATABASES'):
-                resolve_policy_database()
-        with override_settings(TRUSTS_POLICY_DATABASE=True):
+                resolve_lockfile_database()
+        with override_settings(TRUSTS_LOCKFILE_DATABASE=True):
             with self.assertRaisesRegex(TrustsConfigurationError, 'DATABASES'):
-                resolve_policy_database()
-        self.assertEqual(resolve_policy_database('default'), 'default')
+                resolve_lockfile_database()
+        self.assertEqual(resolve_lockfile_database('default'), 'default')
 
     def test_conventional_absence_is_not_a_lock_failure(self):
         parent = Path(tempfile.mkdtemp(prefix='trusts-lock-'))
         try:
-            with override_settings(BASE_DIR=parent, TRUSTS_POLICY_LOCKFILE=None):
-                self.assertEqual(check_policy_sql_lockfile(None), [])
+            with override_settings(BASE_DIR=parent, TRUSTS_LOCKFILE=None):
+                self.assertEqual(check_lockfile(None), [])
             missing = parent / 'missing-base'
-            with override_settings(BASE_DIR=missing, TRUSTS_POLICY_LOCKFILE=None):
-                self.assertEqual(check_policy_sql_lockfile(None), [])
+            with override_settings(BASE_DIR=missing, TRUSTS_LOCKFILE=None):
+                self.assertEqual(check_lockfile(None), [])
             blocker = parent / 'not-dir'
             blocker.write_text('x')
-            with override_settings(BASE_DIR=blocker, TRUSTS_POLICY_LOCKFILE=None):
-                self.assertEqual(check_policy_sql_lockfile(None), [])
+            with override_settings(BASE_DIR=blocker, TRUSTS_LOCKFILE=None):
+                self.assertEqual(check_lockfile(None), [])
             explicit = parent / 'explicit.lock.yaml'
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit)):
-                missing_file = check_policy_sql_lockfile(None)
+            with override_settings(TRUSTS_LOCKFILE=str(explicit)):
+                missing_file = check_lockfile(None)
             self.assertTrue(any('missing' in message.msg for message in missing_file))
-            explicit.write_bytes(b'not-the-policy\n')
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit)):
-                drifted = check_policy_sql_lockfile(None)
+            explicit.write_bytes(b'not-the-lockfile\n')
+            with override_settings(TRUSTS_LOCKFILE=str(explicit)):
+                drifted = check_lockfile(None)
             self.assertTrue(any('differ' in message.msg for message in drifted))
             explicit.unlink()
             explicit.mkdir()
-            with override_settings(TRUSTS_POLICY_LOCKFILE=str(explicit)):
-                directory = check_policy_sql_lockfile(None)
+            with override_settings(TRUSTS_LOCKFILE=str(explicit)):
+                directory = check_lockfile(None)
             self.assertTrue(any('directory' in message.msg for message in directory))
         finally:
             explicit = parent / 'explicit.lock.yaml'
@@ -1431,7 +1431,7 @@ def _permission(model, codename, name=None):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class NamedFilterAgreementTest(TransactionTestCase):
-    """Forward and reverse inquiries agree on permission and user filters."""
+    """Forward and reverse checks agree on permission and user filters."""
 
     def setUp(self):
         super().setUp()
@@ -1444,7 +1444,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
                 app_label = 'trusts_tests'
                 db_table = 'cov_desk'
 
-        class NoteQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+        class NoteQuerySet(PermittedQuerySet):
             pass
 
         class Note(PermittedUsersMixin, models.Model):
@@ -1515,14 +1515,14 @@ class NamedFilterAgreementTest(TransactionTestCase):
         )):
             has = user.has_perm(filtered, note)
             permitted = note.pk in set(self.Note.objects.permitted(
-                code, user, conditions=conditions,
+                user, code, conditions=conditions,
             ).values_list('pk', flat=True))
             reached = user.pk in set(note.get_permitted_users(
                 filtered,
             ).values_list('pk', flat=True))
             by_instance = note.pk in set(self.Note.objects.permitted(
-                self.change if code.endswith('change_covnote') else self.other,
-                user, conditions=conditions,
+                user,
+                self.change if code.endswith('change_covnote') else self.other, conditions=conditions,
             ).values_list('pk', flat=True))
         return has, permitted, reached, by_instance
 
@@ -1637,7 +1637,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
         )
         self._agree(filled, self.alice, self.notes['ops'], True, name='filled')
         self._agree(filled, self.alice, self.notes['bare'], False, name='filled')
-        document = render_configured_policy(lowered)
+        document = render_configured_lockfile(lowered)
         self.assertIn(b'LOWER', document.upper())
 
     def test_membership_binds_and_a_missing_label_stays_unknown(self):
@@ -1720,11 +1720,11 @@ class NamedFilterAgreementTest(TransactionTestCase):
             handle, self.alice, self.notes['dangling'], False, name='desk_user',
         )
 
-    def test_a_title_filter_renders_to_policy_sql(self):
+    def test_a_title_filter_renders_to_lockfile_sql(self):
         handle = self._handle(
             'open', lambda user, permission, obj: obj.title == 'open',
         )
-        document = render_configured_policy(handle)
+        document = render_configured_lockfile(handle)
         self.assertIn(b'trusts_tests.Note', document)
         self.assertIn(b'title=\\"open\\"', document)
 
@@ -1763,7 +1763,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
                 ),
             )
 
-    def test_catalog_rejects_an_inquiry_it_cannot_read(self):
+    def test_catalog_rejects_a_check_it_cannot_read(self):
         handle = self._handle(
             'plain', lambda user, permission, obj: obj.title == 'open',
         )
@@ -1785,14 +1785,14 @@ class NamedFilterAgreementTest(TransactionTestCase):
         self.assertFalse(catalog.has_perm(None, self.code, note))
         self.assertFalse(catalog.has_perm(self.alice, self.code, unsaved_note))
         self.assertIs(
-            catalog.filter_authorized('rows', self.alice, self.change),
+            catalog.filter_permitted('rows', self.alice, self.change),
             'rows',
         )
-        self.assertEqual(list(catalog.filter_authorized(
+        self.assertEqual(list(catalog.filter_permitted(
             [note], self.alice, self.change,
         )), [])
         self.assertIs(
-            catalog.filter_authorized(note, self.alice, self.change),
+            catalog.filter_permitted(note, self.alice, self.change),
             note,
         )
         self.assertEqual(list(catalog.filter_by_permitted_content(
@@ -1802,10 +1802,10 @@ class NamedFilterAgreementTest(TransactionTestCase):
         self.assertEqual(list(catalog.filter_by_permitted_content(
             self.Note.objects.all(), self.alice, unsaved_perm, content=note,
         )), [])
-        self.assertEqual(list(catalog._question_named_filter_grant(
+        self.assertEqual(list(catalog._question_named_filter_check(
             self.Note, 'plain', None, self.code,
         )), [])
-        self.assertEqual(list(catalog._question_named_filter_grant(
+        self.assertEqual(list(catalog._question_named_filter_check(
             self.Note, 'plain', self.alice, unsaved_perm,
         )), [])
         self.assertIsNone(catalog._question_conditional_has_perm(
@@ -1818,7 +1818,7 @@ class NamedFilterAgreementTest(TransactionTestCase):
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
 class ReversePrincipalTest(TransactionTestCase):
-    """Reverse inquiry fails closed on a principal SQL cannot match."""
+    """Reverse query fails closed on a principal SQL cannot match."""
 
     def test_concrete_anonymous_and_authenticated_columns_are_enforced(self):
         class FlagNote(models.Model):
@@ -2255,11 +2255,11 @@ class NegatedFlagTest(TransactionTestCase):
             self.assertFalse(alice.has_perm('%s:open' % code, closed))
             self.assertEqual(
                 set(Flag.objects.permitted(
-                    code, alice, conditions=('shut',),
+                    alice, code, conditions=('shut',),
                 ).values_list('pk', flat=True)),
                 {closed.pk},
             )
-        document = render_configured_policy(handle)
+        document = render_configured_lockfile(handle)
         self.assertIn(b'NOT', document)
         conditioned = compiler(path='tests.core.coverage-not-row')
         conditioned.register(
@@ -2273,7 +2273,7 @@ class NegatedFlagTest(TransactionTestCase):
         )):
             self.assertFalse(alice.has_perm(code, opened_row))
             self.assertTrue(alice.has_perm(code, closed))
-        locked = render_configured_policy(conditioned)
+        locked = render_configured_lockfile(conditioned)
         self.assertIn(b'not ', locked)
         from django.contrib.auth.models import Group
         unsaved = Group(name='cov-unsaved')
@@ -2380,7 +2380,7 @@ class PermissionCodenameMembershipTest(TransactionTestCase):
             self.assertEqual(scoped, set())
             self.assertEqual(
                 set(Sheet.objects.permitted(
-                    change, alice, conditions=('app',),
+                    alice, change, conditions=('app',),
                 ).values_list('pk', flat=True)),
                 {tagged.pk},
             )
@@ -2393,7 +2393,7 @@ class PermissionCodenameMembershipTest(TransactionTestCase):
                     )),
                     {tagged.pk},
                 )
-            document = render_configured_policy(handle)
+            document = render_configured_lockfile(handle)
             self.assertIn(b'$permission.codename', document)
             self.assertIn(b'$permission.app_label', document)
             self.assertEqual(
@@ -2403,10 +2403,10 @@ class PermissionCodenameMembershipTest(TransactionTestCase):
                 {'cov-sheet'},
             )
             self.assertIn(tagged.pk, set(Sheet.objects.permitted(
-                code, alice, conditions=('tagged',),
+                alice, code, conditions=('tagged',),
             ).values_list('pk', flat=True)))
             self.assertNotIn(plain.pk, set(Sheet.objects.permitted(
-                change, alice, conditions=('tagged',),
+                alice, change, conditions=('tagged',),
             ).values_list('pk', flat=True)))
             self.assertEqual(
                 set(tagged.get_permitted_users(filtered).values_list(

@@ -25,9 +25,9 @@ from tests.support import scoped_permitted_content as filter_by_permitted_conten
 from trusts.plan.relations import PlanQueryCompiler, RelationPlan
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 from trusts.plan.aggregates import all_match, instance_match
-from trusts.models import AuthorizedManager
+from trusts.models import PermittedManager
 from tests.support import listed_relationship
 
 
@@ -109,7 +109,7 @@ def _long_path_models():
 
     class Artifact(models.Model):
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -428,10 +428,10 @@ class LongPathAuthorizationTest(TransactionTestCase):
         with self.assertNumQueries(1):
             via_obj = built_catalog(self.registry).has_permission(principal, obj, token)
         with self.assertNumQueries(1):
-            via_list = obj in list(built_catalog(self.registry).filter_authorized(self.Artifact.objects.filter(pk=obj.pk), principal, token))
+            via_list = obj in list(built_catalog(self.registry).filter_permitted(self.Artifact.objects.filter(pk=obj.pk), principal, token))
         with listed_relationship(self._handles()):
             with self.assertNumQueries(1):
-                via_manager = obj in list(self.Artifact.objects.filter(pk=obj.pk).authorized(principal, token))
+                via_manager = obj in list(self.Artifact.objects.filter(pk=obj.pk).permitted(principal, token))
         enumerated = {row.pk for row in built_catalog(self.registry).permissions_for(principal, obj)}
         self.assertEqual(via_obj, expected)
         self.assertEqual(via_list, expected)
@@ -466,7 +466,7 @@ class LongPathAuthorizationTest(TransactionTestCase):
     def test_fixed_query_object_list_and_enumeration_agree(self):
         self.hall.badges.add(self.read)
         with self.assertNumQueries(0):
-            qs = built_catalog(self.registry).filter_authorized(self.Artifact.objects.all(), self.actor, self.read)
+            qs = built_catalog(self.registry).filter_permitted(self.Artifact.objects.all(), self.actor, self.read)
             enumerated = built_catalog(self.registry).permissions_for(self.actor, self.artifact)
         self.assertIsInstance(qs, QuerySet)
         self.assertIsInstance(enumerated, QuerySet)
@@ -475,7 +475,7 @@ class LongPathAuthorizationTest(TransactionTestCase):
             self.assertEqual(_pks(qs), {self.artifact.pk})
         with self.assertNumQueries(1):
             self.assertEqual(_pks(enumerated), {self.read.pk})
-        sql = str(built_catalog(self.registry).filter_authorized(self.Artifact.objects.all(), self.actor, self.read).query).lower().replace('_', '').replace('"', '')
+        sql = str(built_catalog(self.registry).filter_permitted(self.Artifact.objects.all(), self.actor, self.read).query).lower().replace('_', '').replace('"', '')
         self.assertIn('exists', sql)
         self.assertIn('placement', sql)
         self.assertIn('cluster', sql)
@@ -497,7 +497,7 @@ def _membership_models():
 
     class Folder(models.Model):
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -544,7 +544,7 @@ def _self_prefix_models():
     class Node(models.Model):
         title = models.CharField(max_length=40)
         parent = models.ForeignKey('self', null=True, blank=True, related_name='children', on_delete=models.CASCADE)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -615,7 +615,7 @@ class MembershipGroupExistsTest(TransactionTestCase):
         self.assertEqual(plan.records[0].user_path, ('owner',))
         with self.assertNumQueries(0):
             self.assertIsNone(self.compiler.group_exists(plan, self.folder, self.owner, self.read))
-            self.assertIsNone(granted(built_catalog(handle), self.folder, self.owner, self.read, kind='group'))
+            self.assertIsNone(permission_q(built_catalog(handle), self.folder, self.owner, self.read, kind='group'))
         self.assertTrue(built_catalog(self.trustee).has_permission(self.owner, self.folder, self.read))
         with self.assertNumQueries(0):
             self.assertEqual(list(built_catalog(handle).permissions_for(self.owner, self.folder, kind='group')), [])
@@ -694,7 +694,7 @@ class SelfReferentialPrefixScopeTest(TransactionTestCase):
         with self.assertNumQueries(1):
             self.assertFalse(built_catalog(self.registry).has_permission(self.holder, self.parent, self.add))
         with self.assertNumQueries(1):
-            self.assertEqual(_pks(built_catalog(self.registry).filter_authorized(self.Node.objects.all(), self.holder, self.add)), {self.child.pk})
+            self.assertEqual(_pks(built_catalog(self.registry).filter_permitted(self.Node.objects.all(), self.holder, self.add)), {self.child.pk})
         with self.assertNumQueries(1):
             self.assertEqual(_pks(built_catalog(self.registry).permissions_for(self.holder, self.child)), {self.add.pk})
         with self.assertNumQueries(1):

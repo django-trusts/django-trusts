@@ -20,10 +20,10 @@ from django.test.utils import isolate_apps
 from tests.core.test_issue282 import _handle, _listed, _permission, _tables
 from tests.support import built_catalog, scoped_permitted_content
 from trusts.models import (
-    AuthorizedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin)
+    PermittedQuerySet, PermittedQuerySetMixin, PermittedUsersMixin)
 
 
-class _TrustQuerySet(PermittedQuerySetMixin, AuthorizedQuerySet):
+class _TrustQuerySet(PermittedQuerySet):
     pass
 
 
@@ -32,7 +32,7 @@ def _surfaces(test, handle, model, code, permission, user, rows):
     catalog = built_catalog(handle)
     with _listed(handle):
         listed = set(
-            model.objects.permitted(code, user).values_list('pk', flat=True))
+            model.objects.permitted(user, code).values_list('pk', flat=True))
         answers = {
             'has_perm': {
                 row.pk for row in rows if user.has_perm(code, row)},

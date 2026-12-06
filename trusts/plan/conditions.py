@@ -87,6 +87,7 @@ from trusts.plan.grammar import (
     unsupported,
     walk,
 )
+from trusts.plan import identity, trivalent
 from trusts.plan.rewrites import CallInput
 from trusts.utils import parse_perm_code
 
@@ -123,42 +124,6 @@ def codename_lookup(model, app_label, codename):
 
 def _node(node, *kinds):
     return isinstance(node, Tree) and node.kind in kinds
-
-
-class ModelIdentity(object):
-    """Durable saved-instance constant: ``(app_label, model_name, pk)``.
-
-    Stored instead of a live model instance so later mutation or
-    ``refresh_from_db()`` cannot change policy.
-    """
-
-    __slots__ = ('app_label', 'model_name', 'pk')
-
-    def __init__(self, app_label, model_name, pk):
-        self.app_label = app_label
-        self.model_name = model_name
-        self.pk = pk
-
-    def as_tuple(self):
-        return (self.app_label, self.model_name, self.pk)
-
-    def __eq__(self, other):
-        if isinstance(other, Model):
-            meta = other._meta.concrete_model._meta
-            return (
-                meta.app_label == self.app_label
-                and meta.model_name == self.model_name
-                and other.pk == self.pk
-            )
-        return NotImplemented
-
-    def __hash__(self):
-        return hash(self.as_tuple())
-
-    def __repr__(self):
-        return 'ModelIdentity(%r, %r, %r)' % (
-            self.app_label, self.model_name, self.pk,
-        )
 
 
 _SCALAR_CONSTANT_TYPES = (
@@ -202,7 +167,7 @@ def _reject_forbidden_constant(value):
         raise unsupported('A database connection constant', 'a named filter')
     if callable(value) and not isinstance(value, type) and not isinstance(value, Model):
         raise unsupported('A callable constant', 'a named filter')
-    if not _is_allowed_scalar(value) and not isinstance(value, (Model, ModelIdentity)):
+    if not _is_allowed_scalar(value) and not isinstance(value, (Model, identity.ModelIdentity)):
         raise unsupported(
             'A %s constant' % type(value).__name__, 'a named filter',
         )
@@ -210,12 +175,12 @@ def _reject_forbidden_constant(value):
 
 def normalize_constant(value):
     """Copy an allowed constant into durable IR, or reject it."""
-    if isinstance(value, ModelIdentity):
+    if isinstance(value, identity.ModelIdentity):
         return value
     _reject_forbidden_constant(value)
     if isinstance(value, Model):
         meta = value._meta.concrete_model._meta
-        return ModelIdentity(meta.app_label, meta.model_name, value.pk)
+        return identity.ModelIdentity(meta.app_label, meta.model_name, value.pk)
     return value
 
 
@@ -474,7 +439,7 @@ def _model_from_identity(identity):
 def _spec_from_const(value):
     if value is None:
         return ('null', None, 'None')
-    if isinstance(value, ModelIdentity):
+    if isinstance(value, identity.ModelIdentity):
         model = _model_from_identity(value)
         return ('instance', model, model._meta.label)
     if isinstance(value, Model):
@@ -763,11 +728,10 @@ def require_lowerable_operand(node, model, user_model, *, reachable):
         return
     if not node.path:
         return
-    from trusts.plan.trivalent import relation_hops, split_value_path
     if reachable:
-        relation_hops(host, node.path, register=True)
+        trivalent.relation_hops(host, node.path, register=True)
     else:
-        split_value_path(host, node.path)
+        trivalent.split_value_path(host, node.path)
 
 
 def validate_expression(node, model, user_model=None):
@@ -845,9 +809,9 @@ def _validate_node(node, model, user_model):
                     user_model, node.path, ref_kind='principal',
                 )
         elif node.root == 'permission':
-            # A string inquiry only has the permission, its app label, and
+            # A string check only has the permission, its app label, and
             # its codename. ``name`` and a longer path fail later on some
-            # inquiries and succeed on others, so registration rejects them.
+            # checks and succeed on others, so registration rejects them.
             if node.path not in ((), ('app_label',), ('codename',)):
                 raise PermissionConditionError(
                     'Permission references cannot traverse attributes in V1.'

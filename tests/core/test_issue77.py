@@ -15,7 +15,7 @@ from tests.kernel_host.apps import HOST_BACKEND
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.models import Document, DocumentGrant
 
-from trusts.plan.contents import granted
+from trusts.plan.contents import permission_q
 
 
 def _pks(qs):
@@ -33,14 +33,14 @@ def _contribute_document(registry):
 
 class CompilerFailureTest(KernelHostRequiredMixin, TestCase):
 
-    def test_raising_compiler_propagates_on_granted(self):
+    def test_raising_compiler_propagates_on_permission_q(self):
         User = get_user_model()
         registry = compiler(query_compiler=RaisingCompilerBackend.query_compiler)
         registry.path = 'tests.backends.RaisingCompilerBackend'
         handle = registry
         _contribute_document(handle)
         with self.assertRaises(RuntimeError) as ctx:
-            granted(built_catalog(handle), Document, User(), Permission(), kind='complete')
+            permission_q(built_catalog(handle), Document, User(), Permission(), kind='complete')
         self.assertIn('compiler exploded', str(ctx.exception))
 
     def test_unconfigured_and_ambiguous_path_fail_loud(self):
@@ -78,8 +78,8 @@ class CoordinatorQueryCountTest(KernelHostRequiredMixin, TestCase):
 
     def test_coordinator_one_sql_noncoordinator_zero(self):
         qs = Document.objects.all()
-        host_q = granted(self.host, qs, self.alice, self.change, kind='complete')
-        document_q = granted(self.document, qs, self.alice, self.change, kind='complete')
+        host_q = permission_q(self.host, qs, self.alice, self.change, kind='complete')
+        document_q = permission_q(self.document, qs, self.alice, self.change, kind='complete')
         pred = document_q if host_q is None else host_q | document_q
         self.assertIsNotNone(pred)
         with self.assertNumQueries(1):
@@ -119,8 +119,8 @@ class RegisteredOrdinaryModelTest(KernelHostRequiredMixin, TestCase):
         keep = Document.objects.create(title='keep')
         Document.objects.create(title='drop')
         DocumentGrant.objects.create(document=keep, user=alice, permission=change)
-        qs = Document.objects.authorized(alice, change)
+        qs = Document.objects.permitted(alice, change)
         self.assertIsInstance(qs, QuerySet)
         self.assertIsNone(qs._result_cache)
         self.assertEqual(_pks(qs), {keep.pk})
-        self.assertFalse(Document.objects.authorized(bob, change).exists())
+        self.assertFalse(Document.objects.permitted(bob, change).exists())

@@ -18,7 +18,7 @@ from django.test import SimpleTestCase, TransactionTestCase
 from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     scoped_permitted_content as filter_by_permitted_content,
     listed_relationship,
     bound_handle,
@@ -27,7 +27,7 @@ from tests.support import (
 )
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.models import AuthorizedManager
+from trusts.models import PermittedManager
 
 
 class _ProbeBackend(TrustModelBackendMixin, ModelBackend):
@@ -70,7 +70,7 @@ def _behavior_models():
     class Paper(models.Model):
         title = models.CharField(max_length=40)
         folder = models.ForeignKey(Folder, related_name='papers', null=True, on_delete=models.CASCADE)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -315,10 +315,10 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
             self.assertFalse(self.backend.has_perm(self.alice, self.change_code, mixed))
             self.assertEqual(self.backend.get_group_permissions(self.alice, mixed), set())
             self.assertEqual(self.backend.get_group_permissions(self.alice, self.paper_c), {self.change_code})
-        granted = built_catalog(self.registry).filter_authorized(self.Paper.objects.order_by('pk'), self.alice, self.change)
+        granted = built_catalog(self.registry).filter_permitted(self.Paper.objects.order_by('pk'), self.alice, self.change)
         self.assertEqual(list(granted), [self.paper_a, self.paper_c, self.paper_d])
         with listed_relationship((self.handle,)):
-            listed = sorted(self.Paper.objects.authorized(self.alice, self.change), key=lambda row: row.pk)
+            listed = sorted(self.Paper.objects.permitted(self.alice, self.change), key=lambda row: row.pk)
         self.assertEqual(listed, [self.paper_a, self.paper_c, self.paper_d])
         folders = filter_by_permitted_content(self.Folder.objects.order_by('pk'), self.alice, self.change, content=self.Paper, registry=built_catalog(self.handle))
         self.assertEqual(list(folders), [self.folder_a])
@@ -335,8 +335,8 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
             self.assertEqual(self.backend.get_group_permissions(self.alice, self.paper_b), set())
             self.assertTrue(self.backend.has_perm(self.alice, self.write_code, self.paper_b))
         with listed_relationship((self.handle,)):
-            self.assertEqual(list(self.Paper.objects.authorized(self.carol, self.add)), [self.paper_a])
-            self.assertEqual(list(self.Paper.objects.authorized(self.alice, self.write)), [self.paper_b])
+            self.assertEqual(list(self.Paper.objects.permitted(self.carol, self.add)), [self.paper_a])
+            self.assertEqual(list(self.Paper.objects.permitted(self.alice, self.write)), [self.paper_b])
 
     def test_multihop_group_path_authorizes_through_the_compiler_hop(self):
         with self._backend():
@@ -345,13 +345,13 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
             self.assertEqual(self.backend.get_group_permissions(self.bob, self.paper_d), set())
             self.assertFalse(self.backend.has_perm(self.bob, self.change_code, self.paper_d))
 
-    def test_policy_sql_records_the_compiler_owned_group_hop(self):
+    def test_lockfile_records_the_compiler_owned_group_hop(self):
         group_only = _handle(path='tests.core.issue246-policy-group')
         group_only.register(trust=self.GroupPaperGrant, user='group__user', group='group', content='paper')
         direct_only = _handle(path='tests.core.issue246-policy-direct')
         direct_only.register(trust=self.DirectPaperGrant, user='user', permission='permission', content='paper')
-        grouped = yaml.safe_load(render_configured_policy(group_only))
-        direct = yaml.safe_load(render_configured_policy(direct_only))
+        grouped = yaml.safe_load(render_configured_lockfile(group_only))
+        direct = yaml.safe_load(render_configured_lockfile(direct_only))
         group_content = grouped['backends'][0]['contents'][0]
         direct_content = direct['backends'][0]['contents'][0]
         group_trust = group_content['trusts'][0]
@@ -363,7 +363,7 @@ class ExplicitGroupAuthorizationTest(TransactionTestCase):
         for key in ('permitted', 'has_perm', 'get_all_permissions', 'get_group_permissions'):
             self.assertIn('auth_group_permissions', group_content[key]['sql'])
         self.assertNotIn('auth_group_permissions', direct_content['has_perm']['sql'])
-        mixed = yaml.safe_load(render_configured_policy(self.handle))
+        mixed = yaml.safe_load(render_configured_lockfile(self.handle))
         mixed_content = mixed['backends'][0]['contents'][0]
         group_sql = mixed_content['get_group_permissions']['sql']
         all_sql = mixed_content['get_all_permissions']['sql']
@@ -390,7 +390,7 @@ def _ceiling_models():
     class Paper(models.Model):
         title = models.CharField(max_length=40)
         folder = models.ForeignKey(CeilingFolder, related_name='papers', on_delete=models.CASCADE)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -472,8 +472,8 @@ class GroupPermissionCeilingJoinTest(TransactionTestCase):
 
     def test_authorized_queryset_and_scopes_omit_change(self):
         with self._handles():
-            read_rows = self.Paper.objects.authorized(self.alice, self.read)
-            change_rows = self.Paper.objects.authorized(self.alice, self.change)
+            read_rows = self.Paper.objects.permitted(self.alice, self.read)
+            change_rows = self.Paper.objects.permitted(self.alice, self.change)
             with self.subTest('authorized read'):
                 self.assertEqual(list(read_rows), [self.paper])
             with self.subTest('authorized change'):
@@ -499,8 +499,8 @@ class GroupPermissionCeilingJoinTest(TransactionTestCase):
             with self.subTest(label):
                 self.assertEqual(self._permission_codes(catalog.permissions_for(self.alice, target)), {self.read_code})
 
-    def test_policy_sql_shares_one_group_permissions_alias(self):
-        document = yaml.safe_load(render_configured_policy(self.handle))
+    def test_lockfile_shares_one_group_permissions_alias(self):
+        document = yaml.safe_load(render_configured_lockfile(self.handle))
         content = document['backends'][0]['contents'][0]
         for key in ('permitted', 'has_perm', 'get_all_permissions', 'get_group_permissions'):
             sql = content[key]['sql']
@@ -513,7 +513,7 @@ def _matrix_models():
 
     class Paper(models.Model):
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -569,7 +569,7 @@ class OverUnderGrantCeilingTest(TransactionTestCase):
 
     Each case names the failure it locks. Granted and denied permissions
     are both asserted on ``has_perm``, ``get_group_permissions``,
-    ``get_all_permissions``, and ``.authorized()``.
+    ``get_all_permissions``, and ``.permitted()``.
     """
 
     def setUp(self):
@@ -655,7 +655,7 @@ class OverUnderGrantCeilingTest(TransactionTestCase):
         with listed_relationship((handle,)):
             for user, perm, expected in expectations:
                 with self.subTest(user=user.username, perm=perm.codename, authorized=True):
-                    rows = self.Paper.objects.authorized(user, perm)
+                    rows = self.Paper.objects.permitted(user, perm)
                     self.assertEqual(sorted((row.pk for row in rows)), sorted((paper.pk for paper in expected)))
 
     def test_over_grant_two_groups_do_not_cross(self):

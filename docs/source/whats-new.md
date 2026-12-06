@@ -17,14 +17,14 @@ log.
   [user guide](index.rst#supported-lambda-expressions) and [#367].
 
 - **User conditions and overrides.** `set_user_condition()` and
-  `set_user_override()` add named user checks to Trusts inquiries. Skip one
+  `set_user_override()` add named user checks to Trusts checks. Skip one
   with `skip_<name>=True`. Rules use user model fields; Python properties raise
   at registration. See the
   [user guide](index.rst#user-conditions-and-overrides) and
   [migration record](migrates.md#superuser-bypass-273).
 
 - **Bounded `along=` reachability.** Object, queryset, users-from-content,
-  policy-output, and delegation inquiries support bounded `along=` on the
+  lockfile output, and delegation checks support bounded `along=` on the
   documented databases. See the [user guide](index.rst) and [#286].
 
 - **Bounded user walks.** `via=` reaches users through a relationship.
@@ -33,7 +33,7 @@ log.
 
 - **Permitted content follows `along=`.** `filter_by_permitted_content` uses the
   same bounded walk and the same one-level delegation as the object
-  check. Policy output includes that statement. See the
+  check. The lockfile includes that statement. See the
   [user guide](index.rst) and [#304].
 
 - **Delegated authority.** `register(delegate=..., sponsor=...)` lets an actor
@@ -42,11 +42,11 @@ log.
   and [#279].
 
 - **Permitted content querysets.**
-  `QuerySet.permitted(permission, user, conditions=())` lazily filters an
+  `QuerySet.permitted(user, permission, conditions=())` lazily filters an
   application queryset before pagination. See the
   [user guide](index.rst) and [#271].
 
-- **Permission inquiry from content to users.**
+- **Permission check from content to users.**
   `content.get_permitted_users(permission)` and the optional
   `User.objects.permitted(content, permission)` adapter return the users
   permitted on one object. See the
@@ -61,11 +61,11 @@ log.
   zero or more to-one hops. See the [user guide](index.rst) and [#264].
 
 - **Permission content-type isolation.** A Django `auth.Permission` now
-  grants only on content with the same Django content type; crossed
+  permits only content with the same Django content type; crossed
   permission/object pairs deny. See the [migration record](migrates.md#permission-content-type-must-match-the-object-267)
   and [#269].
 
-- **Inspectable SQL and a lockfile.** django-trusts now has inspectable SQL and a lockfile ([security audit](security-audit.md#authorization-policy-sql-and-lockfile), [#252], [#292]).
+- **Inspectable SQL and a lockfile.** django-trusts now has inspectable SQL and a lockfile ([security audit](security-audit.md#trusts-lockfile), [#252], [#292]).
 
 [#252]: https://github.com/django-trusts/django-trusts/pull/252
 [#254]: https://github.com/django-trusts/django-trusts/pull/254

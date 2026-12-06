@@ -119,7 +119,7 @@ def _agree(test, content, perm, users, rows, allowed):
     for user in users:
         expected = {row.pk for row in rows if allowed(user, row)}
         with test.subTest(user=user.username, check='permitted'):
-            listed = content.objects.permitted(perm, user)
+            listed = content.objects.permitted(user, perm)
             test.assertEqual(set(listed.values_list('pk', flat=True)), expected)
         with test.subTest(user=user.username, check='has_perm'):
             held = {row.pk for row in rows if user.has_perm(perm, row)}

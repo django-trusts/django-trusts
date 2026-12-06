@@ -17,7 +17,7 @@ from django.test.utils import isolate_apps
 from tests.core import kernel_host_listed
 from tests.models import Organization, Ticket, ticket_meta_own
 from tests.support import built_catalog, compiler, override_catalog
-from trusts.backends import policy_document
+from trusts.backends import build_lockfile
 from trusts.errors import PermissionConditionError
 from trusts.inspect.checks import (
     CHECK_ID_OBSOLETE_CALLBACK_SETTING,
@@ -471,7 +471,7 @@ class NamedFilterCheckTest(SimpleTestCase):
                     MixinOnlyBackend, owner_b,
                     'tests.backends.MixinOnlyBackend',
                 ):
-                    document = policy_document()
+                    document = build_lockfile()
         own_sql = [
             named['sql']
             for row in document['backends']

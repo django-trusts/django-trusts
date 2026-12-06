@@ -16,6 +16,47 @@ STALE_ZERO_R5A = '462c83b59edfb51011b4373e8214b2daaab7f500'
 STALE_ZERO_38 = 'c7dc4f11f728ad3c4c22249e471daa4bf9849404'
 
 
+class ExactZeroCandidatePinTest(SimpleTestCase):
+
+    def test_verifier_fails_when_checkout_head_does_not_match(self):
+        wheels_mod = _load_companion_wheels()
+        tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-mismatch-'))
+        try:
+            head = _init_git_checkout(tmp)
+            self.assertNotEqual(head, ZERO_CANDIDATE)
+            with self.assertRaises(SystemExit) as ctx:
+                wheels_mod.assert_zero_checkout_matches_head(tmp)
+            message = str(ctx.exception)
+            self.assertIn(head, message)
+            self.assertIn(ZERO_CANDIDATE, message)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_verifier_fails_when_checkout_is_not_git(self):
+        wheels_mod = _load_companion_wheels()
+        tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-nogit-'))
+        try:
+            with self.assertRaises(SystemExit) as ctx:
+                wheels_mod.assert_zero_checkout_matches_head(tmp)
+            self.assertIn(str(tmp), str(ctx.exception))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_verifier_accepts_checkout_that_resolves_to_expected(self):
+        wheels_mod = _load_companion_wheels()
+        tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-match-'))
+        try:
+            head = _init_git_checkout(tmp)
+            resolved = wheels_mod.assert_zero_checkout_matches_head(
+                tmp,
+                expected=head,
+            )
+            self.assertEqual(resolved, head)
+            self.assertEqual(wheels_mod.resolved_zero_head(tmp), head)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _load_companion_wheels():
     path = ROOT / 'scripts' / 'verify-companion-wheels.py'
     spec = importlib.util.spec_from_file_location('verify_companion_wheels', path)
@@ -56,45 +97,3 @@ def _init_git_checkout(root):
         ['git', '-C', str(root), 'rev-parse', 'HEAD'],
         text=True,
     ).strip()
-
-
-class ExactZeroCandidatePinTest(SimpleTestCase):
-
-
-    def test_verifier_fails_when_checkout_head_does_not_match(self):
-        wheels_mod = _load_companion_wheels()
-        tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-mismatch-'))
-        try:
-            head = _init_git_checkout(tmp)
-            self.assertNotEqual(head, ZERO_CANDIDATE)
-            with self.assertRaises(SystemExit) as ctx:
-                wheels_mod.assert_zero_checkout_matches_head(tmp)
-            message = str(ctx.exception)
-            self.assertIn(head, message)
-            self.assertIn(ZERO_CANDIDATE, message)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_verifier_fails_when_checkout_is_not_git(self):
-        wheels_mod = _load_companion_wheels()
-        tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-nogit-'))
-        try:
-            with self.assertRaises(SystemExit) as ctx:
-                wheels_mod.assert_zero_checkout_matches_head(tmp)
-            self.assertIn(str(tmp), str(ctx.exception))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_verifier_accepts_checkout_that_resolves_to_expected(self):
-        wheels_mod = _load_companion_wheels()
-        tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-match-'))
-        try:
-            head = _init_git_checkout(tmp)
-            resolved = wheels_mod.assert_zero_checkout_matches_head(
-                tmp,
-                expected=head,
-            )
-            self.assertEqual(resolved, head)
-            self.assertEqual(wheels_mod.resolved_zero_head(tmp), head)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)

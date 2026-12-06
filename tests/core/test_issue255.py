@@ -1,4 +1,4 @@
-"""Reverse permission inquiry (#255).
+"""Reverse permission query (#255).
 
 One saved content object and one permission. ``Catalog.permitted_users``
 and both public adapters return the same rows as ``user.has_perm`` for
@@ -29,7 +29,7 @@ from tests.myapp.models import Document, DocumentGrant
 
 from trusts.errors import TrustsConfigurationError
 from trusts.models import PermittedManager, PermittedUsersManagerMixin, PermittedUsersMixin
-from tests.support import render_configured_policy, built_catalog, compiler
+from tests.support import render_configured_lockfile, built_catalog, compiler
 
 HOST = 'tests.kernel_host.backends.HostTrustModelBackend'
 MODEL_BACKEND = 'django.contrib.auth.backends.ModelBackend'
@@ -180,7 +180,7 @@ def _assert_agrees(test, content, perm, candidates):
 def _seal_document_factory(factory):
     """Install ``factory`` on every mixin config.
 
-    Reverse inquiry reads the catalog of the app that contains the
+    Reverse query reads the catalog of the app that contains the
     model. These models live in the tests app, while ``has_perm`` reads
     the backend's app. One catalog on every config keeps them the same.
     """
@@ -223,10 +223,10 @@ def _handle(registry):
     return registry
 
 
-class Issue255PolicySqlTest(SimpleTestCase):
+class Issue255LockfileTest(SimpleTestCase):
 
     def test_lockfile_adds_reverse_predicate_with_content_and_permission_binds(self):
-        document = yaml.safe_load(render_configured_policy(_document_handle()))
+        document = yaml.safe_load(render_configured_lockfile(_document_handle()))
         row = document['backends'][0]['contents'][0]['get_permitted_users']
         self.assertEqual(list(row), ['params', 'sql'])
         self.assertIn('$content.id', row['params'])
@@ -254,7 +254,7 @@ class Issue255PolicySqlTest(SimpleTestCase):
         folder = Folder(pk=1)
         queryset = built_catalog(handle).permitted_users(folder, Permission(pk=1))
         self.assertIn('WITH RECURSIVE', str(queryset.query))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         content = document['backends'][0]['contents'][0]
         first, second = content['trusts']
         self.assertEqual(first['id'], 'documents__FolderGrant__folder__along_folder__parent_S_2')
@@ -345,7 +345,7 @@ class Issue255PolicySqlTest(SimpleTestCase):
         self.assertNotEqual(record.content_target, UuidNode._meta.pk.attname)
         self.assertEqual(record.along.walk_ident, 'ident')
         self.assertEqual(record.along.ident_family, 'uuid')
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         self.assertEqual(document['schema_version'], 1)
         reverse = document['backends'][0]['contents'][0]['get_permitted_users']
         self.assertIn('WITH RECURSIVE', reverse['sql'])
@@ -359,7 +359,7 @@ class Issue255PolicySqlTest(SimpleTestCase):
     def test_content_pk_literal_stays_const_beside_an_along_reverse(self):
         handle = _export_handle('documents.backends.LiteralFolderBackend')
         handle.register(trust=FolderGrant, user='user', permission='permission', content='folder', along=('folder__parent', 2))
-        document = yaml.safe_load(render_configured_policy(handle))
+        document = yaml.safe_load(render_configured_lockfile(handle))
         reverse = document['backends'][0]['contents'][0]['get_permitted_users']
         self.assertIn('$content.id', reverse['params'])
         self.assertFalse(any((param.endswith('=5') for param in reverse['params'])))
@@ -510,7 +510,7 @@ class Issue255LiveDocumentTest(KernelHostRequiredMixin, TestCase):
         self.assertIn(self.alice.pk, found)
 
     def test_inactive_grant_backend_is_not_removed_by_a_core_is_active_filter(self):
-        """Reverse inquiry reads the document catalog only.
+        """Reverse query reads the document catalog only.
 
         A side backend's predicate is not called and cannot add a user.
         The inactive Trusts grant stays out unless ``skip_is_active=True``.
@@ -908,7 +908,7 @@ def _reverse_agrees(test, handle, content, perm, candidates):
     return found
 
 def _assert_along_lock(test, handle, specs, *, group=False):
-    document = yaml.safe_load(render_configured_policy(handle))
+    document = yaml.safe_load(render_configured_lockfile(handle))
     test.assertEqual(document['schema_version'], 1)
     content = document['backends'][0]['contents'][0]
     trusts = content['trusts']
@@ -1039,7 +1039,7 @@ class AlongReverseSurfaceTest(KernelHostRequiredMixin, TransactionTestCase):
                 self.assertEqual(backend.get_group_permissions(alice, child), {code})
                 self.assertEqual(backend.get_group_permissions(alice, past), set())
                 self.assertEqual(backend.get_group_permissions(outsider, child), set())
-                self.assertEqual(set(Desk.objects.permitted(code, alice)), {root, child})
+                self.assertEqual(set(Desk.objects.permitted(alice, code)), {root, child})
 
     def test_terminal_m2m_permission_along_agrees_at_bound_and_one_past(self):
         User = get_user_model()
@@ -1102,7 +1102,7 @@ class AlongReverseSurfaceTest(KernelHostRequiredMixin, TransactionTestCase):
                 self.assertNotIn(code, backend.get_all_permissions(alice, past))
                 self.assertNotIn(code, backend.get_all_permissions(bob, child))
                 self.assertEqual(backend.get_group_permissions(alice, child), set())
-                self.assertEqual(set(Shelf.objects.permitted(code, alice)), {root, child})
+                self.assertEqual(set(Shelf.objects.permitted(alice, code)), {root, child})
 
     def test_suffix_content_reverse_agrees_at_bound_and_one_past(self):
         User = get_user_model()
@@ -1255,5 +1255,5 @@ class AlongReverseSurfaceTest(KernelHostRequiredMixin, TransactionTestCase):
                 self.assertNotIn(inactive.pk, on_mid)
                 self.assertNotIn(superuser.pk, on_past)
                 self.assertTrue(superuser.has_perm(code, past))
-                self.assertEqual(set(Place.objects.permitted(code, alice)), {mid, leaf})
-                self.assertEqual(set(Place.objects.permitted(code, bob)), {root, mid})
+                self.assertEqual(set(Place.objects.permitted(alice, code)), {mid, leaf})
+                self.assertEqual(set(Place.objects.permitted(bob, code)), {root, mid})

@@ -304,7 +304,7 @@ class NullRuleAgreementTest(TransactionTestCase):
                         }
                         with self.subTest(code=code, user=user.username):
                             listed = Pair.objects.permitted(
-                                PERM, user, conditions=(code,),
+                                user, PERM, conditions=(code,),
                             ).values_list('pk', flat=True)
                             self.assertEqual(set(listed), expected)
                             held = set()
@@ -313,7 +313,7 @@ class NullRuleAgreementTest(TransactionTestCase):
                                     one = user.has_perm(filtered, row)
                                 with CaptureQueriesContext(connection) as via_queries:
                                     via = Pair.objects.permitted(
-                                        PERM, user, conditions=(code,),
+                                        user, PERM, conditions=(code,),
                                     ).filter(pk=row.pk).exists()
                                 self.assertEqual(
                                     len(held_queries), len(via_queries),
@@ -417,7 +417,7 @@ class NullRuleAgreementTest(TransactionTestCase):
                             held = checker.has_perm(user, code, row, **flags)
                         with self.assertNumQueries(1):
                             via = Pair.objects.permitted(
-                                PERM, user, conditions=('same',), **flags,
+                                user, PERM, conditions=('same',), **flags,
                             ).filter(pk=row.pk).exists()
                         self.assertEqual(held, expected)
                         self.assertEqual(held, via)

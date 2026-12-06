@@ -21,9 +21,9 @@ from django.test.utils import isolate_apps
 from trusts.backends import TrustModelBackendMixin
 from trusts.compile.graph import Ref
 from trusts.errors import TrustsConfigurationError
-from trusts.models import AuthorizedManager, PermittedUsersManagerMixin, PermittedUsersMixin
+from trusts.models import PermittedManager, PermittedUsersManagerMixin, PermittedUsersMixin
 from tests.support import (
-    render_configured_policy,
+    render_configured_lockfile,
     listed_relationship,
     built_catalog,
     compiler,
@@ -80,7 +80,7 @@ def _collection_models():
     class Repository(PermittedUsersMixin, models.Model):
         organization = models.ForeignKey(Organization, related_name='repositories', on_delete=models.CASCADE)
         title = models.CharField(max_length=40)
-        objects = AuthorizedManager()
+        objects = PermittedManager()
 
         class Meta:
             app_label = 'trusts_tests'
@@ -372,7 +372,7 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
 
     def _authorized(self, handle, user, permission, *, skip_is_active=False):
         with listed_relationship((handle,)):
-            return list(self.Repository.objects.authorized(user, permission, skip_is_active=skip_is_active).order_by('pk'))
+            return list(self.Repository.objects.permitted(user, permission, skip_is_active=skip_is_active).order_by('pk'))
 
     def _assert_unique(self, rows, expected):
         pks = _pks(rows)
@@ -426,7 +426,7 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
 
     def _authorized_qs(self, handle, user, permission):
         with listed_relationship((handle,)):
-            return self.Repository.objects.authorized(user, permission)
+            return self.Repository.objects.permitted(user, permission)
 
     def test_prefixed_access_does_not_cross_members_or_permissions(self):
         handle = self.access_handle
@@ -479,10 +479,10 @@ class PermissionCollectionAuthorizationTest(TransactionTestCase):
         self._assert_unique(self._authorized(handle, self.alice, self.read), [self.secret])
         self._assert_unique(self._authorized(handle, self.alice, self.add), [self.spec])
 
-    def test_policy_sql_describes_the_collection_without_a_group_leg(self):
-        org = yaml.safe_load(render_configured_policy(self.org_handle))
-        access = yaml.safe_load(render_configured_policy(self.access_handle))
-        classic = yaml.safe_load(render_configured_policy(self.classic))
+    def test_lockfile_describes_the_collection_without_a_group_leg(self):
+        org = yaml.safe_load(render_configured_lockfile(self.org_handle))
+        access = yaml.safe_load(render_configured_lockfile(self.access_handle))
+        classic = yaml.safe_load(render_configured_lockfile(self.classic))
         org_content = org['backends'][0]['contents'][0]
         access_content = access['backends'][0]['contents'][0]
         classic_content = classic['backends'][0]['contents'][0]

@@ -1,6 +1,6 @@
-"""Inactive users on Trusts inquiries (#284).
+"""Inactive users on Trusts checks (#284).
 
-Default Trusts inquiries deny a user whose ``is_active`` is false.
+Default Trusts checks deny a user whose ``is_active`` is false.
 ``skip_is_active=True`` skips only that built-in check. Anonymous and
 unauthenticated users stay denied when it is true. Superuser shortcuts
 and explicit conditions stay in place.
@@ -24,7 +24,7 @@ from tests.support import (
     listed_relationship,
 )
 from trusts.compile.graph import Ref
-from trusts.models import AuthorizedQuerySet, PermittedQuerySet, PermittedUsersManagerMixin, PermittedUsersMixin
+from trusts.models import PermittedQuerySet, PermittedQuerySet, PermittedUsersManagerMixin, PermittedUsersMixin
 
 PERM = 'myapp.change_document'
 
@@ -37,7 +37,7 @@ def _pks(queryset):
     return set(queryset.values_list('pk', flat=True))
 
 
-class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
+class InactiveCheckLiveTest(KernelHostRequiredMixin, TestCase):
 
     def setUp(self):
         super().setUp()
@@ -67,15 +67,15 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
         self._deactivate(self.alice)
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
         with self.assertNumQueries(5):
-            self.assertFalse(Document.objects.authorized(self.alice, self.change).exists())
-            self.assertEqual(_pks(permitted.permitted(self.change, self.alice)), set())
+            self.assertFalse(Document.objects.permitted(self.alice, self.change).exists())
+            self.assertEqual(_pks(permitted.permitted(self.alice, self.change)), set())
             self.assertFalse(self.alice.has_perm(PERM, self.open_doc))
             self.assertFalse(self.backend.has_perm(self.alice, PERM, self.open_doc))
             self.assertEqual(self.backend.get_all_permissions(self.alice, self.open_doc), set())
             self.assertEqual(self.backend.get_group_permissions(self.alice, self.open_doc), set())
-        self.assertEqual(_pks(Document.objects.authorized(self.alice, self.change, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
-        self.assertEqual(_pks(permitted.permitted(self.change, self.alice, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
-        self.assertEqual(_pks(permitted.permitted(PERM, self.alice, conditions=('non_confidential',), skip_is_active=True)), {self.open_doc.pk})
+        self.assertEqual(_pks(Document.objects.permitted(self.alice, self.change, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
+        self.assertEqual(_pks(permitted.permitted(self.alice, self.change, skip_is_active=True)), {self.open_doc.pk, self.secret.pk})
+        self.assertEqual(_pks(permitted.permitted(self.alice, PERM, conditions=('non_confidential',), skip_is_active=True)), {self.open_doc.pk})
         self.assertTrue(self.backend.has_perm(self.alice, PERM, self.open_doc, skip_is_active=True))
         self.assertIn(PERM, self.backend.get_all_permissions(self.alice, self.open_doc, skip_is_active=True))
         self.assertFalse(self.alice.has_perm(PERM, self.open_doc))
@@ -86,20 +86,20 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
         anonymous = AnonymousUser()
         permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
         with self.assertNumQueries(0):
-            self.assertEqual(_pks(permitted.permitted(self.change, anonymous, skip_is_active=True)), set())
+            self.assertEqual(_pks(permitted.permitted(anonymous, self.change, skip_is_active=True)), set())
             self.assertFalse(self.backend.has_perm(anonymous, PERM, self.open_doc, skip_is_active=True))
-            denied = Document.objects.authorized(anonymous, self.change)
-            audited = Document.objects.authorized(anonymous, self.change, skip_is_active=True)
+            denied = Document.objects.permitted(anonymous, self.change)
+            audited = Document.objects.permitted(anonymous, self.change, skip_is_active=True)
             self.assertEqual(_pks(denied), set())
             self.assertEqual(_pks(audited), set())
-            self.assertEqual(_pks(Document.objects.authorized(None, self.change)), set())
+            self.assertEqual(_pks(Document.objects.permitted(None, self.change)), set())
 
     def test_superuser_shortcut_is_unchanged(self):
         self.assertTrue(self.superuser.has_perm(PERM, self.open_doc))
-        self.assertFalse(Document.objects.authorized(self.superuser, self.change).exists())
+        self.assertFalse(Document.objects.permitted(self.superuser, self.change).exists())
         self.assertFalse(self.inactive_super.has_perm(PERM, self.open_doc))
         self.assertFalse(self.backend.has_perm(self.inactive_super, PERM, self.open_doc, skip_is_active=True))
-        self.assertFalse(Document.objects.authorized(self.inactive_super, self.change, skip_is_active=True).exists())
+        self.assertFalse(Document.objects.permitted(self.inactive_super, self.change, skip_is_active=True).exists())
 
     def test_user_list_includes_inactive_grant_only_with_skip_is_active(self):
         self._deactivate(self.alice)
@@ -136,12 +136,12 @@ class InactiveInquiryLiveTest(KernelHostRequiredMixin, TestCase):
 
     def test_skip_is_active_flag_must_be_a_bool_before_sql(self):
         with self.assertNumQueries(0):
-            self.assertEqual(list(Document.objects.authorized(self.alice, self.change, skip_is_active=1)), [])
+            self.assertEqual(list(Document.objects.permitted(self.alice, self.change, skip_is_active=1)), [])
             self.assertEqual(list(self.open_doc.get_permitted_users(self.change, skip_is_active=1)), [])
             self.assertFalse(self.backend.has_perm(self.alice, PERM, self.open_doc, skip_is_active='yes'))
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
-class InactiveRegistryInquiryTest(TransactionTestCase):
+class InactiveRegistryCheckTest(TransactionTestCase):
 
     def test_registry_and_scopes_deny_inactive_users_and_keep_schemaless_holders(self):
         User = get_user_model()
@@ -217,14 +217,14 @@ class InactiveRegistryInquiryTest(TransactionTestCase):
             registry.register_relation(content=grant.note, user=grant.user, permission=grant.permission)
             self.assertEqual(_pks(built_catalog(registry).permissions_for(alice, note)), {read.pk})
             self.assertTrue(built_catalog(registry).has_perm(alice, '%s.%s' % (read.content_type.app_label, read.codename), note))
-            self.assertEqual(_pks(built_catalog(registry).filter_authorized(Note.objects.all(), alice, read)), {note.pk})
+            self.assertEqual(_pks(built_catalog(registry).filter_permitted(Note.objects.all(), alice, read)), {note.pk})
             with self.assertNumQueries(3):
                 self.assertEqual(list(built_catalog(registry).permissions_for(inactive, note)), [])
                 self.assertFalse(built_catalog(registry).has_perm(inactive, '%s.%s' % (read.content_type.app_label, read.codename), note))
-                self.assertFalse(built_catalog(registry).filter_authorized(Note.objects.all(), inactive, read).exists())
+                self.assertFalse(built_catalog(registry).filter_permitted(Note.objects.all(), inactive, read).exists())
             self.assertEqual(_pks(built_catalog(registry).permissions_for(inactive, note, skip_is_active=True)), {read.pk})
             self.assertTrue(built_catalog(registry).has_perm(inactive, '%s.%s' % (read.content_type.app_label, read.codename), note, skip_is_active=True))
-            self.assertEqual(_pks(built_catalog(registry).filter_authorized(Note.objects.all(), inactive, read, skip_is_active=True)), {note.pk})
+            self.assertEqual(_pks(built_catalog(registry).filter_permitted(Note.objects.all(), inactive, read, skip_is_active=True)), {note.pk})
             account_registry = compiler()
             account_grant = Ref(AccountGrant)
             account_registry.register_relation(content=account_grant.note, user=account_grant.account, permission=account_grant.action)
@@ -339,13 +339,13 @@ class InactiveRegistryInquiryTest(TransactionTestCase):
             )
             with listed_relationship((bare_registry,)):
                 self.assertEqual(
-                    _pks(AuthorizedQuerySet(Note).authorized(bare, read)),
+                    _pks(PermittedQuerySet(Note).permitted(bare, read)),
                     {note.pk},
                 )
             with self.assertNumQueries(0):
                 for holder in (anonymous, guest):
                     for include_inactive in (False, True):
-                        rows = AuthorizedQuerySet(Note).authorized(
+                        rows = PermittedQuerySet(Note).permitted(
                             holder, read, skip_is_active=include_inactive,
                         )
                         self.assertEqual(list(rows), [])
@@ -365,7 +365,7 @@ class InactiveRegistryInquiryTest(TransactionTestCase):
                     for include_inactive in (False, True):
                         self.assertEqual(list(built_catalog(registry).permissions_for(holder, note, skip_is_active=include_inactive)), [])
                         self.assertFalse(built_catalog(registry).has_perm(holder, '%s.%s' % (read.content_type.app_label, read.codename), note, skip_is_active=include_inactive))
-                        self.assertFalse(built_catalog(registry).filter_authorized(Note.objects.all(), holder, read, skip_is_active=include_inactive).exists())
+                        self.assertFalse(built_catalog(registry).filter_permitted(Note.objects.all(), holder, read, skip_is_active=include_inactive).exists())
                         self.assertFalse(filter_by_permitted_content(Folder.objects.all(), holder, read, content=Note, registry=built_catalog(handle), skip_is_active=include_inactive).exists())
                         self.assertFalse(backend.has_perm(holder, 'myapp.change_document', note, skip_is_active=include_inactive))
                         self.assertEqual(backend.get_all_permissions(holder, note, skip_is_active=include_inactive), set())
@@ -375,7 +375,7 @@ class InactiveRegistryInquiryTest(TransactionTestCase):
                 permitted = PermittedQuerySet(model=Document, using=Document.objects.db)
                 with self.assertNumQueries(0):
                     for holder in (anonymous, guest):
-                        self.assertEqual(list(permitted.permitted(change, holder, skip_is_active=True)), [])
+                        self.assertEqual(list(permitted.permitted(holder, change, skip_is_active=True)), [])
         finally:
             with connection.schema_editor() as editor:
                 for model in reversed(models_):
@@ -385,7 +385,7 @@ class _AcceptanceBackend(TrustModelBackendMixin, ModelBackend):
     """Installed only for the acceptance class below."""
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
-class DelegationAcceptanceInquiryTest(TransactionTestCase):
+class DelegationAcceptanceCheckTest(TransactionTestCase):
     """Permanent checks for delegation, expiry, and an explicit active filter.
 
     ``active_only`` is ``lambda user, permission, content: user.is_active == True``.
@@ -394,7 +394,7 @@ class DelegationAcceptanceInquiryTest(TransactionTestCase):
     ``allowed_permissions.contains(permission)``. ``filter_by_permitted_content``
     follows the ordinary cabinet grant and a one-level delegation of that grant.
     ``has_perm`` and ``get_permitted_users`` follow the same relationship.
-    A named filter applies to those two inquiries. ``filter_by_permitted_content``
+    A named filter applies to those two checks. ``filter_by_permitted_content``
     receives the permission instance, so it follows the unfiltered grant.
     """
 

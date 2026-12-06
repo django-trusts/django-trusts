@@ -22,8 +22,8 @@ from trusts.backends import TrustModelBackendMixin
 from tests.support import scoped_permitted_content as filter_by_permitted_content
 from trusts.plan.relations import PlanQueryCompiler
 from trusts.compile.compilers import Compiler
-from trusts.plan.contents import granted
-from trusts.decorators import authorization_required
+from trusts.plan.contents import permission_q
+from trusts.decorators import permission_required
 HOST = HOST_BACKEND
 DOCUMENT = DOCUMENT_BACKEND
 MIXIN = 'tests.backends.MixinOnlyBackend'
@@ -89,12 +89,12 @@ class ProtectedFactorySurfaceTest(SimpleTestCase):
     def test_ready_stores_the_built_registry_on_the_catalog(self):
         from django.contrib.auth.models import AnonymousUser
         from tests.kernel_host.backends import HostTrustModelBackend
-        from trusts.backends import policy_document
+        from trusts.backends import build_lockfile
 
         self.assertFalse(HostTrustModelBackend().has_perm(
             AnonymousUser(), 'auth.view_user', None,
         ))
-        document = policy_document()
+        document = build_lockfile()
         self.assertEqual(document['schema_version'], 1)
         self.assertTrue(document['backends'])
 
@@ -135,8 +135,8 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
     def test_fold_family_handle_is_omitted_from_core_aggregates(self):
         settings = self._family_patches()
         with settings:
-            rel_only = granted(self.rel_handle, Document.objects.all(), self.alice, self.change)
-            fold_only = granted(self.fold_handle, Document.objects.all(), self.alice, self.change)
+            rel_only = permission_q(self.rel_handle, Document.objects.all(), self.alice, self.change)
+            fold_only = permission_q(self.fold_handle, Document.objects.all(), self.alice, self.change)
             self.assertIsNotNone(rel_only)
             self.assertIsNone(fold_only)
             mixed = rel_only if fold_only is None else rel_only | fold_only
@@ -157,11 +157,11 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
             self.assertEqual(self.fold_handle.path, MIXIN)
             self.assertEqual(self.fold_handle.family, 'ordered_fold')
             with self.assertNumQueries(1):
-                authorized = set(Document.objects.authorized(self.alice, self.change).values_list('pk', flat=True))
+                authorized = set(Document.objects.permitted(self.alice, self.change).values_list('pk', flat=True))
             self.assertEqual(authorized, {self.rel_doc.pk})
             self.assertNotIn(self.fold_doc.pk, authorized)
 
-            @authorization_required(Document, PERM)
+            @permission_required(Document, PERM)
             def _guard(request, pk):
                 return 'ok'
             self.assertEqual(_guard(_request(self.alice), pk=self.rel_doc.pk), 'ok')
@@ -178,7 +178,7 @@ class FamilyLocalAggregateTest(KernelHostRequiredMixin, TestCase):
             with self.assertNumQueries(1):
                 self.assertEqual(self.mixin.get_all_permissions(self.alice, self.fold_doc), {PERM})
             with self.assertNumQueries(1):
-                self.assertEqual(set(Document.objects.authorized(self.alice, self.change).values_list('pk', flat=True)), {self.rel_doc.pk})
+                self.assertEqual(set(Document.objects.permitted(self.alice, self.change).values_list('pk', flat=True)), {self.rel_doc.pk})
 
 class MixinAppliesHookTest(KernelHostRequiredMixin, TestCase):
 

@@ -6,7 +6,7 @@ Ordinary comparisons and ``== None`` are NULL (Unknown) until the owning row
 is joined. ``Reachable`` is true or false: the row named by its last relation
 was joined. A terminal forward foreign key is followed, so a NULL or dangling
 key is false. It is neither SQL ``EXISTS`` nor a NULL check. Only a final true
-grants. Negation and ``&`` / ``|`` are Kleene. ``!= None`` is the negation of
+permits. Negation and ``&`` / ``|`` are Kleene. ``!= None`` is the negation of
 ``== None``.
 
 Collection membership is not lowered here. ``.contains()`` and a
@@ -26,7 +26,13 @@ from django.db.models.expressions import Expression
 from django.db.models.lookups import Lookup
 
 from trusts.errors import PermissionConditionError
-from trusts.plan.conditions import ModelIdentity
+from trusts.inspect.snapshot import (
+    _Symbol,
+    _export_scope,
+    _json_const,
+    _with_hint,
+)
+from trusts.plan.identity import ModelIdentity
 from trusts.plan.grammar import REACHABLE_KIND, REACHABLE_NAME, walk
 
 
@@ -338,7 +344,7 @@ def compare(kind, left, right, connection=None):
         left, right = _match_relation_targets(left, right)
     left, right = _align(left, right, connection)
     if kind == 'ne':
-        # The policy formatter accepts ``=`` and ``NOT``. ``<>`` is not
+        # The lockfile formatter accepts ``=`` and ``NOT``. ``<>`` is not
         # emitted.
         return _not_expr(Expr(
             '%s = %s' % (left.value_sql, right.value_sql),
@@ -1125,7 +1131,6 @@ def _binding_key(bindings):
 
 
 def _export_param(param):
-    from trusts.inspect.snapshot import _Symbol, _json_const, _with_hint
     if not isinstance(param, _Marked):
         return _Symbol(_with_hint(
             {'const': _json_const(param)}, 'literal',
@@ -1138,16 +1143,15 @@ def _export_param(param):
 
 
 def _exporting():
-    from trusts.inspect.snapshot import _export_scope
     return _export_scope.get() is not None
 
 
-class GrantLookup(Lookup):
-    """The three-valued expression itself. True is the only grant.
+class PermissionLookup(Lookup):
+    """The three-valued expression itself. True is the only permitted result.
 
     Django would otherwise compare the expression to ``True``. On SQLite
-    that adds a placeholder the policy renderer cannot name, and it is
-    the same grant as the expression alone.
+    that adds a placeholder the lockfile renderer cannot name, and it is
+    the same permitted result as the expression alone.
     """
 
     lookup_name = 'exact'
@@ -1163,8 +1167,8 @@ class GrantLookup(Lookup):
         return [self.predicate]
 
 
-class GrantPredicate(Expression):
-    """One condition as a conditional expression. True is the only grant."""
+class PermissionPredicate(Expression):
+    """One condition as a conditional expression. True is the only permitted result."""
 
     conditional = True
 
@@ -1177,7 +1181,7 @@ class GrantPredicate(Expression):
         self, query=None, allow_joins=True, reuse=None,
         summarize=False, for_save=False,
     ):
-        return GrantLookup(copy.copy(self))
+        return PermissionLookup(copy.copy(self))
 
     def as_sql(self, compiler, connection):
         qn = connection.ops.quote_name
@@ -1199,14 +1203,14 @@ class GrantPredicate(Expression):
 
     def set_source_expressions(self, exprs):
         if exprs:
-            raise TypeError('GrantPredicate has no source expressions.')
+            raise TypeError('PermissionPredicate has no source expressions.')
 
     @property
     def identity(self):
-        return (GrantPredicate, _tree_key(self.node), _binding_key(self.bindings))
+        return (PermissionPredicate, _tree_key(self.node), _binding_key(self.bindings))
 
     def __eq__(self, other):
-        if not isinstance(other, GrantPredicate):
+        if not isinstance(other, PermissionPredicate):
             return NotImplemented
         return self.identity == other.identity
 
@@ -1214,5 +1218,5 @@ class GrantPredicate(Expression):
         return hash(self.identity)
 
 
-def grant_q(node, bindings):
-    return Q(GrantPredicate(node, bindings))
+def permission_q(node, bindings):
+    return Q(PermissionPredicate(node, bindings))
