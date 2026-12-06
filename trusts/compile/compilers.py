@@ -74,6 +74,7 @@ from trusts.plan.conditions import (
     resolve_field_path,
 )
 from trusts.plan.relations import PlanQueryCompiler, RelationPlan, bind_checked_user
+from trusts.plan.walk import prove_walk_condition
 from trusts.plan.standards import (
     UserCondition,
     validate_user_rule,
@@ -1870,7 +1871,6 @@ def _install_walk_condition(along, walk_path, walk_model, role):
         return None
     rebased = _rebase_walk_condition(condition, walk_path, walk_model, role)
     _validate_relation_node(rebased, walk_model, None, row_value=True)
-    from trusts.plan.walk import prove_walk_condition
     prove_walk_condition(rebased, walk_model)
     return rebased
 
