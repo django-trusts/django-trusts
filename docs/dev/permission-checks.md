@@ -418,7 +418,7 @@ Implementation must cover:
 - Trusts lockfile output;
 - identical content-adapter and default-user-manager-adapter results;
 - preservation of an application's existing user manager and queryset class;
-- Python 3.12--3.14, package, and exact-Zero pairing CI.
+- Python 3.12--3.14, package, and companion-follow CI.
 
 Compare results with each contributing backend's object check for the same
 candidate users and normalized permission. Verify default rules, each named

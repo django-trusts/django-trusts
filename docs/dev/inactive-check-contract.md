@@ -42,7 +42,7 @@ split and sized before implementation.
 | Enforcement guards | `trusts/decorators.py` | No audit keyword; retain current guard, validation, and superuser behavior |
 | Lockfile export/check | `trusts/inspect/snapshot.py`, reverse locked queryset, `trusts.E009` | Agree flag representation and parameter roles before coding; schema stays 1 unless separately justified |
 | Django user methods | `PermissionsMixin` and async counterparts | No keyword forwarding; no monkey patch or required user-model substitution. Core currently has no Trusts-owned async check APIs to extend |
-| Other backends/compilers and Zero | Consumer overrides and reverse hooks | Preserve external backend contracts; verify the exact Zero companion revision |
+| Other backends/compilers and Zero | Consumer overrides and reverse hooks | Preserve external backend contracts; exercise Zero via companion CI |
 
 The list is a source-based starting inventory. Grok must verify completeness,
 especially companion overrides. Stock Django async methods remain outside
