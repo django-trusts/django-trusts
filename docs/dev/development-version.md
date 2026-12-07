@@ -1,16 +1,17 @@
-# Development version 1.0.0rc1
+# Development version 1.1.0b1
 
-Historical development record. Last source update: 2026-10-10.
+Historical development record. Last source update: 2026-11-29.
 This reorganization has not been reviewed by a human for current accuracy.
 
-The revived Trusts development line is **1.0.0rc1**. This is a
-release-candidate mark. It is not a production 1.0 release, not a PyPI
-publication, and not a claim that the declarative permission model has been
-validated. `1.0.0.dev3` identifies the library cutover (#111). `1.0.0.dev2`
-remains the merged implementation-owned registry bridge (#108). `1.0.0.dev1`
-remains the merged transitional backend-module checkpoint (#103 / #106).
+The revived Trusts development line is **1.1.0b1**. This is a beta
+mark toward the target 1.1.0 release. It is not that final release, not a
+PyPI publication, and not a claim that the declarative permission model has
+been validated. `1.0.0rc1` was the prior candidate. `1.0.0.dev3` identifies
+the library cutover (#111). `1.0.0.dev2` remains the merged
+implementation-owned registry bridge (#108). `1.0.0.dev1` remains the merged
+transitional backend-module checkpoint (#103 / #106).
 
-1.0.0rc1 is not considered a proper release; migrates.md stays the change record.
+1.1.0b1 is not considered a proper release; migrates.md stays the change record.
 
 ## Why a new major version
 
@@ -35,7 +36,7 @@ recorded in [../migrates.md](../source/migrates.md).
 
 ## What this line still does not do
 
-- No final `1.0.0` tag or GitHub Release
+- No final `1.1.0` tag or GitHub Release
 - No PyPI publication
 - No move or replacement of existing tags, including `v0.10.3` and
   `legacy-pre-modernization`
@@ -80,8 +81,8 @@ version.
 
 | Location | Role | Value |
 | --- | --- | --- |
-| `pyproject.toml` | Authoritative package metadata | `1.0.0rc1` |
+| `pyproject.toml` | Authoritative package metadata | `1.1.0b1` |
 | `setup.py` | Thin wrapper; no duplicate version field | defers to `pyproject.toml` |
-| `docs/source/conf.py` | Sphinx `version` / `release` | `1.0.0rc1` |
+| `docs/source/conf.py` | Sphinx `version` / `release` | `1.1.0b1` |
 | `trusts/__init__.py` | No `__version__` | unchanged |
 | `docs/legacy-baseline.md`, `docs/legacy/baseline.json` | Historical 0.10.3 record | preserved |

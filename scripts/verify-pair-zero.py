@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Matrix B: django-trusts 1.0.0rc1 + a Zero checkout.
+"""Matrix B: django-trusts 1.1.0b1 + a Zero checkout.
 
 Requires ZERO_CHECKOUT (django-trusts-zero checkout) and an installed pair.
 Django is configured here so the kernel tests.settings host is not used.
@@ -14,28 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 os.environ.pop('DJANGO_SETTINGS_MODULE', None)
-
-
-def _put_kernel_first():
-    kernel = Path(os.environ.get('KERNEL_CHECKOUT', ROOT)).resolve()
-    zero = Path(os.environ.get('ZERO_CHECKOUT', ROOT / '.deps' / 'django-trusts-zero')).resolve()
-    cleaned = []
-    for p in sys.path:
-        if '__editable__.django_trusts' in str(p):
-            continue
-        abs_p = Path(p or os.getcwd()).resolve()
-        if abs_p in {ROOT.resolve(), kernel, zero}:
-            continue
-        if (abs_p / 'trusts' / '__init__.py').is_file() and abs_p != kernel:
-            continue
-        cleaned.append(p)
-    sys.path[:] = cleaned
-    sys.path.insert(0, str(kernel))
-    if zero.is_dir():
-        sys.path.append(str(zero))
-
-
-_put_kernel_first()
 
 
 def configure(db_path: Path) -> None:
@@ -67,24 +45,6 @@ def configure(db_path: Path) -> None:
         },
     )
 
-
-def _applied_trusts(connection) -> set[str]:
-    from django.db.migrations.recorder import MigrationRecorder
-
-    recorder = MigrationRecorder(connection)
-    return {name for app, name in recorder.applied_migrations() if app == 'trusts'}
-
-
-def _trusts_plan(connection):
-    from django.db.migrations.executor import MigrationExecutor
-
-    executor = MigrationExecutor(connection)
-    plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
-    return [
-        (migration.app_label, migration.name, backwards)
-        for migration, backwards in plan
-        if migration.app_label == 'trusts'
-    ]
 
 
 def main() -> int:
@@ -192,6 +152,49 @@ def main() -> int:
         print('makemigrations --check quiet')
         print('already-current migrate --plan empty')
     return 0
+
+
+
+def _put_kernel_first():
+    kernel = Path(os.environ.get('KERNEL_CHECKOUT', ROOT)).resolve()
+    zero = Path(os.environ.get('ZERO_CHECKOUT', ROOT / '.deps' / 'django-trusts-zero')).resolve()
+    cleaned = []
+    for p in sys.path:
+        if '__editable__.django_trusts' in str(p):
+            continue
+        abs_p = Path(p or os.getcwd()).resolve()
+        if abs_p in {ROOT.resolve(), kernel, zero}:
+            continue
+        if (abs_p / 'trusts' / '__init__.py').is_file() and abs_p != kernel:
+            continue
+        cleaned.append(p)
+    sys.path[:] = cleaned
+    sys.path.insert(0, str(kernel))
+    if zero.is_dir():
+        sys.path.append(str(zero))
+
+
+def _applied_trusts(connection) -> set[str]:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    recorder = MigrationRecorder(connection)
+    return {name for app, name in recorder.applied_migrations() if app == 'trusts'}
+
+
+def _trusts_plan(connection):
+    from django.db.migrations.executor import MigrationExecutor
+
+    executor = MigrationExecutor(connection)
+    plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
+    return [
+        (migration.app_label, migration.name, backwards)
+        for migration, backwards in plan
+        if migration.app_label == 'trusts'
+    ]
+
+
+
+_put_kernel_first()
 
 
 if __name__ == '__main__':
