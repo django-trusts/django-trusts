@@ -1,4 +1,4 @@
-"""#149 R5A: companion pin is the exact Zero candidate; wheel verifier checks HEAD."""
+"""#149 R5A: companion wheel verifier resolves Zero checkout HEAD."""
 
 import importlib.util
 import os
@@ -11,24 +11,22 @@ from django.test import SimpleTestCase
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ZERO_CANDIDATE = '014014d40ae7925e5d106f5b1c24a8ac52270cf8'
-STALE_ZERO_R5A = '462c83b59edfb51011b4373e8214b2daaab7f500'
-STALE_ZERO_38 = 'c7dc4f11f728ad3c4c22249e471daa4bf9849404'
 
 
-class ExactZeroCandidatePinTest(SimpleTestCase):
+class ZeroCheckoutHeadTest(SimpleTestCase):
 
-    def test_verifier_fails_when_checkout_head_does_not_match(self):
+    def test_verifier_fails_when_checkout_head_does_not_match_expected(self):
         wheels_mod = _load_companion_wheels()
         tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-mismatch-'))
         try:
             head = _init_git_checkout(tmp)
-            self.assertNotEqual(head, ZERO_CANDIDATE)
+            wrong = 'a' * 40
+            self.assertNotEqual(head, wrong)
             with self.assertRaises(SystemExit) as ctx:
-                wheels_mod.assert_zero_checkout_matches_head(tmp)
+                wheels_mod.assert_zero_checkout_matches_head(tmp, expected=wrong)
             message = str(ctx.exception)
             self.assertIn(head, message)
-            self.assertIn(ZERO_CANDIDATE, message)
+            self.assertIn(wrong, message)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -37,7 +35,7 @@ class ExactZeroCandidatePinTest(SimpleTestCase):
         tmp = Path(tempfile.mkdtemp(prefix='trusts-r5a-nogit-'))
         try:
             with self.assertRaises(SystemExit) as ctx:
-                wheels_mod.assert_zero_checkout_matches_head(tmp)
+                wheels_mod.resolved_zero_head(tmp)
             self.assertIn(str(tmp), str(ctx.exception))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

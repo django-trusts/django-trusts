@@ -34,10 +34,9 @@ consumer checks already in each repository.
 - Default branches are contribution baselines. Do not rename
   `main`/`master` solely for consistency.
 - Between RCs, reuse already-accepted evidence for unchanged and
-  unaffected companions. Rerun django-trusts CI and the django-trusts +
-  Zero pair on the new candidate. Rerun a consumer only when it changed
-  or the Core delta can affect it. Do not open a no-content PR merely
-  because Core increments.
+  unaffected companions. Rerun django-trusts CI on the new candidate.
+  Rerun a consumer only when it changed or the Core delta can affect it.
+  Do not open a no-content PR merely because Core increments.
 - A Zero development tag (for example RC1’s separately authorized
   `v0.12.0.dev0`) is **not** a mandatory recurring step of this train.
 
@@ -45,7 +44,7 @@ consumer checks already in each repository.
 
 | Role | Responsibility |
 | --- | --- |
-| Preparer | Freeze exact candidate heads, apply django-trusts version metadata and coupled Core version assertions, run existing django-trusts CI (including the Zero pair), and return exact SHAs for review. |
+| Preparer | Freeze exact candidate heads, apply django-trusts version metadata and coupled Core version assertions, run existing django-trusts CI, and return exact SHAs for review. |
 | Release operator | Review and merge promotions into each *affected* existing default branch, create the annotated tags, and create the GitHub Release. |
 | Thomas | Authorizes and handles the PyPI publication of django-trusts. No other package is published on this train unless separately authorized. |
 
@@ -59,7 +58,7 @@ is a coordination lane only and stays do-not-merge.
 | Repository | Default branch | Role in this train |
 | --- | --- | --- |
 | [django-trusts](https://github.com/django-trusts/django-trusts) | `master` | Published package. Tag `v<VERSION>`. |
-| [django-trusts-zero](https://github.com/django-trusts/django-trusts-zero) | `main` | Required compatibility pair. Compatibility tag only. |
+| [django-trusts-zero](https://github.com/django-trusts/django-trusts-zero) | `main` | Compatibility pair via Zero CI. Compatibility tag only. |
 | [django-trusts-zero-example](https://github.com/django-trusts/django-trusts-zero-example) | `master` | Example. Ordinary CI and promote only if changed or the Core delta can affect it. Compatibility tag only. |
 | [django-trusts-windows-acl](https://github.com/django-trusts/django-trusts-windows-acl) | `main` | Consumer. Ordinary CI and promote only if changed or the Core delta can affect it. Compatibility tag only. |
 | [django-trusts-gh-permissions](https://github.com/django-trusts/django-trusts-gh-permissions) | `main` | Consumer. Ordinary CI and promote only if changed or the Core delta can affect it. Compatibility tag only. |
@@ -93,9 +92,8 @@ may change with the django-trusts version:
 | `scripts/management_archive.py` | Sdist member-prefix comment |
 | Kernel tests that pin the package version string | Existing assertions only |
 
-`.github/workflows/ci.yml` `COMPANION_ZERO_SHA` is **not** automatically
-coupled to the django-trusts version. Verify the exact Zero pin on every
-release. Update it only when the intended Zero candidate changes.
+The tested Core/Zero pair is recorded by Zero's `requirements.txt` pin
+and Zero's CI.
 
 Independently intended companion version changes (for example Zero
 `0.12.0.dev0`) are companion-owned work. They are not part of the
@@ -112,8 +110,9 @@ tracker). #224 remains the standing procedure.
 
 ### 1. Freeze the candidate
 
-Record the exact django-trusts and Zero candidate commits. For each
-companion, record whether it changed or the Core delta can affect it;
+Record the exact django-trusts candidate commit and Zero's tested pair
+from Zero's `requirements.txt` pin. For each companion, record whether
+it changed or the Core delta can affect it;
 only those companions are in the promotion set. Confirm the recorded
 default head of every unchanged and unaffected companion. Start later
 RCs from the previous release tag and review the delta. Do not reopen
@@ -126,8 +125,7 @@ newly imagined check does not.
 ### 2. Set and verify version metadata
 
 Apply the new django-trusts version and the coupled Core version
-assertions listed above. Verify `COMPANION_ZERO_SHA` and update it only
-if the intended Zero candidate changed. Review release notes,
+assertions listed above. Review release notes,
 migration-boundary wording (`migrates.md`), dependency metadata, and
 [docs/support-matrix.md](support-matrix.md).
 
@@ -142,12 +140,10 @@ Run django-trusts’s committed CI once on the exact release revision
 - kernel-only authorization tests on Python 3.12, 3.13, and 3.14;
 - documentation (`sphinx-build -nW`, also the `package` job);
 - package, sdist, and wheel (`python -m build`, `twine check`);
-- clean installed-wheel / import / metadata checks;
-- the existing django-trusts + Zero compatibility pair against the
-  exact Zero candidate pin.
+- clean installed-wheel / import / metadata checks.
 
-For each companion (Zero Example, Windows ACL, GH Permissions,
-OrderedFold, and Zero itself beyond the pair job): if that repository
+For each companion (Zero, Zero Example, Windows ACL, GH Permissions,
+and OrderedFold): if that repository
 changed or the Core delta can affect it, run its ordinary existing CI.
 If it is unchanged and unaffected, confirm the recorded default head
 and reuse already-accepted evidence. Do not invent new wheel matrices,
@@ -261,8 +257,7 @@ For `rc1 → rc2` and later increments:
 
 1. Start from the previous release tag and review the delta.
 2. Keep accepted evidence for unchanged code and unaffected consumers.
-3. Rerun django-trusts’s committed release CI and the django-trusts +
-   Zero pair on the new exact candidate.
+3. Rerun django-trusts’s committed release CI on the new exact candidate.
 4. Rerun a consumer only when it changed or the delta can affect it.
    If unchanged and unaffected, confirm the recorded default head.
    Do not open a no-content PR merely because Core increments.

@@ -24,9 +24,9 @@ mixin stays at `trusts.backends.TrustModelBackendMixin`. Historical
 Trust / Content / settlor / trustee models and the concrete backend
 live only in `django-trusts-zero`.
 
-Pair CI runs historical tests from the pinned Zero companion
-`tests/legacy/`, not from current django-trusts package paths. Exact companion pins
-are in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+Zero companion CI runs historical tests from `tests/legacy/`, not from
+current django-trusts package paths. GH Permissions still uses
+`COMPANION_GH_SHA` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 
 ## What this package is not
 
@@ -39,8 +39,8 @@ current django-trusts. Readers who want that 0.x behavior should use
 ## Supported versions
 
 Supported Python, Django, and database versions are in
-[docs/support-matrix.md](support-matrix.md). Exact test and
-companion pins are in CI and project metadata. User installation is
+[docs/support-matrix.md](support-matrix.md). Test matrix and GH companion
+pin are in CI. User installation is
 in [README.md](../../README.md).
 
 Install from a local checkout with current project metadata:
@@ -237,9 +237,8 @@ they are not an already-applied-`0001` → `0002` → grandfather replay.
 Only that Zero replay should authorize deleting this django-trusts evidence.
 
 CI is GitHub Actions (`.github/workflows/ci.yml`): kernel-only
-authorization tests, a fresh migrate, `manage.py check`, pair proofs
-against the supported Zero companion, a non-blocking companion follow
-job described below, and a `package` job that builds
+authorization tests, a fresh migrate, `manage.py check`, a non-blocking
+companion follow job described below, and a `package` job that builds
 an sdist/wheel, checks that the long description comes from the user
 `README.md` (not this file), verifies BeeDesk 2015-2026 / BSD-2-Clause
 `LICENSE` metadata, and imports the wheel from a temporary directory so
@@ -248,19 +247,17 @@ as a stand-in green status.
 
 ## Companions on the Core commit under test
 
-The exact Zero pair job is unchanged. It still installs one pinned Zero
-commit and runs the pair proofs.
+The `follow-companions` job runs the Zero test suite and the GH
+Permissions test suite against the Core commit the workflow is testing.
+It does not edit either companion's pin. The job is `continue-on-error`,
+so a failure shows on the workflow and the other jobs still count. It
+does not post a pull request comment.
 
-A second job runs the Zero test suite and the GH Permissions test suite
-against the Core commit the workflow is testing. It does not edit either
-companion's pin. The job is `continue-on-error`, so a failure shows on
-the workflow and the other jobs still count. It does not post a pull
-request comment.
-
-For every pull request and every push, a same-named companion branch
-wins. Otherwise the job tests the pinned SHA until that commit is in
-companion `dev`, then uses `dev`, and uses the stable branch only when
-`dev` is missing.
+For Zero, a same-named companion branch wins; otherwise the job uses
+companion `dev`, then the stable branch. For GH Permissions, a
+same-named branch wins; otherwise the job tests the pinned SHA until
+that commit is in companion `dev`, then uses `dev`, and uses the stable
+branch only when `dev` is missing.
 
 The stable branch is that repository's GitHub default branch. The job
 reads it with `git ls-remote --symref` from `HEAD`. The workflow does

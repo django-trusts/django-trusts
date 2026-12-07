@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Companion wheel isolation: django-trusts 1.1.0b1 + exact Zero candidate.
+"""Companion wheel isolation: django-trusts 1.1.0b1 + a Zero checkout.
 
 Proves Zero RECORD does not own trusts/__init__.py or trusts/apps.py,
 and that both companion layouts work:
@@ -28,8 +28,6 @@ if str(_SCRIPTS) not in sys.path:
 from management_archive import ships_trusts_management
 
 ROOT = Path(__file__).resolve().parents[1]
-# Exact Zero candidate companion.
-ZERO_HEAD = '014014d40ae7925e5d106f5b1c24a8ac52270cf8'
 FORBIDDEN_ZERO_PATHS = (
     'trusts/__init__.py',
     'trusts/apps.py',
@@ -140,7 +138,7 @@ def resolved_zero_head(zero_root: Path) -> str:
     """Return ``git rev-parse HEAD`` for the Zero checkout.
 
     Raises ``SystemExit`` if the path is not a git checkout whose HEAD
-    can be resolved. Does not treat ``ZERO_HEAD`` as proven.
+    can be resolved.
     """
     try:
         completed = subprocess.run(
@@ -163,15 +161,12 @@ def resolved_zero_head(zero_root: Path) -> str:
     return head
 
 
-def assert_zero_checkout_matches_head(zero_root: Path, expected=None) -> str:
-    """Fail unless the checkout at *zero_root* is the exact Zero candidate."""
-    if expected is None:
-        expected = ZERO_HEAD
+def assert_zero_checkout_matches_head(zero_root: Path, expected: str) -> str:
+    """Fail unless the checkout at *zero_root* resolves to *expected*."""
     head = resolved_zero_head(zero_root)
     if head != expected:
         raise SystemExit(
-            'ZERO_CHECKOUT HEAD %s does not match exact Zero candidate %s'
-            % (head, expected)
+            'ZERO_CHECKOUT HEAD %s does not match expected %s' % (head, expected)
         )
     return head
 
@@ -189,10 +184,8 @@ def _assert_zero_record(wheel: Path) -> None:
 def main() -> int:
     zero_root = Path(os.environ.get('ZERO_CHECKOUT', ROOT / '.deps' / 'django-trusts-zero'))
     if not zero_root.is_dir():
-        raise SystemExit('ZERO_CHECKOUT missing: %s (expected exact Zero candidate %s)' % (
-            zero_root, ZERO_HEAD,
-        ))
-    zero_head = assert_zero_checkout_matches_head(zero_root)
+        raise SystemExit('ZERO_CHECKOUT missing: %s' % zero_root)
+    zero_head = resolved_zero_head(zero_root)
 
     kernel_wheel = _ensure_kernel_wheel()
     zero_wheel = _ensure_zero_wheel(zero_root)
