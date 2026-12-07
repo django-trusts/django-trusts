@@ -107,33 +107,6 @@ print("companion-zero-isolated-ok")
 '''
 
 
-def _wheel(dist: Path, pattern: str) -> Path:
-    wheels = sorted(dist.glob(pattern))
-    if not wheels:
-        raise SystemExit('no wheel matching %s in %s' % (pattern, dist))
-    return wheels[-1]
-
-
-def _ensure_kernel_wheel() -> Path:
-    dist = ROOT / 'dist'
-    wheels = sorted(dist.glob('django_trusts-*.whl'))
-    if wheels:
-        return wheels[-1]
-    subprocess.run([sys.executable, '-m', 'pip', 'install', 'build'], check=True)
-    subprocess.run([sys.executable, '-m', 'build', '--wheel'], cwd=str(ROOT), check=True)
-    return _wheel(ROOT / 'dist', 'django_trusts-*.whl')
-
-
-def _ensure_zero_wheel(zero_root: Path) -> Path:
-    dist = zero_root / 'dist'
-    wheels = sorted(dist.glob('django_trusts_zero-*.whl'))
-    if wheels:
-        return wheels[-1]
-    subprocess.run([sys.executable, '-m', 'pip', 'install', 'build'], check=True)
-    subprocess.run([sys.executable, '-m', 'build', '--wheel'], cwd=str(zero_root), check=True)
-    return _wheel(zero_root / 'dist', 'django_trusts_zero-*.whl')
-
-
 def resolved_zero_head(zero_root: Path) -> str:
     """Return ``git rev-parse HEAD`` for the Zero checkout.
 
@@ -169,16 +142,6 @@ def assert_zero_checkout_matches_head(zero_root: Path, expected: str) -> str:
             'ZERO_CHECKOUT HEAD %s does not match expected %s' % (head, expected)
         )
     return head
-
-
-def _assert_zero_record(wheel: Path) -> None:
-    with zipfile.ZipFile(wheel) as zf:
-        names = zf.namelist()
-    for path in FORBIDDEN_ZERO_PATHS:
-        if any(n == path or n.endswith('/' + path) for n in names):
-            raise SystemExit('Zero wheel owns forbidden path %s' % path)
-    if not any(n.endswith('trusts/zero/apps.py') for n in names):
-        raise SystemExit('Zero wheel missing trusts/zero/apps.py')
 
 
 def main() -> int:
@@ -263,6 +226,43 @@ def main() -> int:
     print('zero_wheel', zero_wheel)
     print('zero_head', zero_head)
     return 0
+
+
+def _wheel(dist: Path, pattern: str) -> Path:
+    wheels = sorted(dist.glob(pattern))
+    if not wheels:
+        raise SystemExit('no wheel matching %s in %s' % (pattern, dist))
+    return wheels[-1]
+
+
+def _ensure_kernel_wheel() -> Path:
+    dist = ROOT / 'dist'
+    wheels = sorted(dist.glob('django_trusts-*.whl'))
+    if wheels:
+        return wheels[-1]
+    subprocess.run([sys.executable, '-m', 'pip', 'install', 'build'], check=True)
+    subprocess.run([sys.executable, '-m', 'build', '--wheel'], cwd=str(ROOT), check=True)
+    return _wheel(ROOT / 'dist', 'django_trusts-*.whl')
+
+
+def _ensure_zero_wheel(zero_root: Path) -> Path:
+    dist = zero_root / 'dist'
+    wheels = sorted(dist.glob('django_trusts_zero-*.whl'))
+    if wheels:
+        return wheels[-1]
+    subprocess.run([sys.executable, '-m', 'pip', 'install', 'build'], check=True)
+    subprocess.run([sys.executable, '-m', 'build', '--wheel'], cwd=str(zero_root), check=True)
+    return _wheel(zero_root / 'dist', 'django_trusts_zero-*.whl')
+
+
+def _assert_zero_record(wheel: Path) -> None:
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+    for path in FORBIDDEN_ZERO_PATHS:
+        if any(n == path or n.endswith('/' + path) for n in names):
+            raise SystemExit('Zero wheel owns forbidden path %s' % path)
+    if not any(n.endswith('trusts/zero/apps.py') for n in names):
+        raise SystemExit('Zero wheel missing trusts/zero/apps.py')
 
 
 if __name__ == '__main__':
