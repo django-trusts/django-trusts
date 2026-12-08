@@ -9,11 +9,121 @@ with the repository root as cwd or on sys.path.
 from __future__ import annotations
 
 import argparse
+import importlib
 import importlib.metadata
+import importlib.util
 import sys
 from pathlib import Path
 
-EXPECTED_VERSION = '1.0.0rc1'
+EXPECTED_VERSION = '1.1.0b1'
+
+
+def _callable_shape(part, get_args):
+    args = get_args(part)
+    if len(args) != 2:
+        raise SystemExit('condition Callable hint is %r' % (part,))
+    params, ret = args
+    return (tuple(params), ret)
+
+
+def assert_register_signature(register) -> None:
+    """Fail closed unless installed ``register`` is the 1.1 public contract.
+
+    Ordinary roles stay one-argument path callables. Delegated registration
+    adds ``delegate`` and ``sponsor`` and a second ``condition`` callable.
+    ``Recorder.register`` is the method ``get_registry()`` returns.
+    """
+    import inspect
+    from collections.abc import Callable as AbcCallable
+    from typing import TypeVar, get_args, get_origin, get_type_hints
+
+    signature = inspect.signature(register)
+    param_names = [name for name in signature.parameters if name != 'self']
+    expected_params = [
+        'trust', 'user', 'permission', 'content', 'group',
+        'delegate', 'sponsor', 'condition', 'along', 'via',
+        'name', 'description',
+    ]
+    if param_names != expected_params:
+        raise SystemExit(
+            'register parameters are %r, expected %r' % (param_names, expected_params)
+        )
+    for name in expected_params:
+        if signature.parameters[name].kind != inspect.Parameter.KEYWORD_ONLY:
+            raise SystemExit('register parameter %s is not keyword-only' % name)
+    hints = get_type_hints(register)
+    trust_hint = hints.get('trust')
+    if get_origin(trust_hint) is not type:
+        raise SystemExit('register trust annotation is not type[T]: %r' % trust_hint)
+    trust_args = get_args(trust_hint)
+    if len(trust_args) != 1 or not isinstance(trust_args[0], TypeVar):
+        raise SystemExit('register trust is not type[TypeVar]: %r' % trust_hint)
+    for role in ('user', 'permission', 'content', 'group'):
+        role_hint = hints.get(role)
+        parts = get_args(role_hint)
+        if str not in parts:
+            raise SystemExit('%s hint missing str: %r' % (role, role_hint))
+        callable_parts = [
+            part for part in parts if get_origin(part) is AbcCallable
+        ]
+        if len(callable_parts) != 1:
+            raise SystemExit('%s hint missing Callable: %r' % (role, role_hint))
+        callable_args = get_args(callable_parts[0])
+        if callable_args != ([trust_args[0]], object):
+            raise SystemExit(
+                '%s Callable args are %r, expected [TypeVar] + object'
+                % (role, callable_args)
+            )
+    for role in ('delegate', 'sponsor'):
+        role_hint = hints.get(role)
+        parts = get_args(role_hint)
+        if str not in parts:
+            raise SystemExit('%s hint missing str: %r' % (role, role_hint))
+        if type(None) not in parts:
+            raise SystemExit('%s hint missing None: %r' % (role, role_hint))
+        callable_parts = [
+            part for part in parts if get_origin(part) is AbcCallable
+        ]
+        if len(callable_parts) != 1:
+            raise SystemExit('%s hint missing Callable: %r' % (role, role_hint))
+        callable_args = get_args(callable_parts[0])
+        if callable_args != ([trust_args[0]], object):
+            raise SystemExit(
+                '%s Callable args are %r, expected [TypeVar] + object'
+                % (role, callable_args)
+            )
+    condition_hint = hints.get('condition')
+    condition_parts = get_args(condition_hint)
+    if type(None) not in condition_parts:
+        raise SystemExit('condition hint missing None: %r' % condition_hint)
+    condition_callables = [
+        part for part in condition_parts if get_origin(part) is AbcCallable
+    ]
+    if len(condition_callables) != 2:
+        raise SystemExit(
+            'condition hint must include the ordinary one-argument form '
+            'and the delegated two-argument form, got %r' % (condition_hint,)
+        )
+    shapes = [_callable_shape(part, get_args) for part in condition_callables]
+    ordinary_condition = ((trust_args[0],), object)
+    delegated_condition = ((trust_args[0], object), object)
+    if ordinary_condition not in shapes:
+        raise SystemExit(
+            'ordinary condition Callable args are %r, expected [TypeVar] + object'
+            % (shapes,)
+        )
+    if delegated_condition not in shapes:
+        raise SystemExit(
+            'delegated condition Callable args are %r, expected '
+            '[TypeVar, object] + object' % (shapes,)
+        )
+    for role in ('name', 'description'):
+        role_hint = hints.get(role)
+        parts = get_args(role_hint)
+        if str not in parts or type(None) not in parts:
+            raise SystemExit(
+                '%s hint must be str | None, got %r' % (role, role_hint)
+            )
 
 
 def main() -> int:
@@ -63,106 +173,31 @@ def main() -> int:
     import django
     django.setup()
 
-    import importlib
     import sys as _sys
     import trusts
-    from trusts.apps import (
-        TrustsImplementationConfig,
-        configured_implementation_handles,
-        implementation_configs,
-        implementation_for_class,
-        implementation_for_path,
-    )
+    import trusts.apps as apps_mod
+    from trusts.apps import TrustsConfigMixin
     from trusts.backends import TrustModelBackendMixin
-    from trusts.core import (
-        BackendHandle,
-        ConditionLookup,
-        Ref,
-        RegisteredRelation,
-        RelationPlan,
-        TrustsRegistry,
-        filter_authorized_scopes,
-    )
-    from trusts.query import AuthorizedManager, AuthorizedManagerMixin, AuthorizedQuerySet
-    from trusts.conditions import (
-        PermissionConditionError,
-        permission_condition_code,
-        permission_has_condition,
-    )
+    from trusts.backends import Recorder
+    from trusts.decorators import filter_by_permitted_content
+    from trusts.errors import PermissionConditionError
+    from trusts.models import PermittedManager, PermittedQuerySet
+    from trusts.utils import parse_perm_code
 
     trusts_file = Path(trusts.__file__).resolve()
     if checkout == trusts_file or checkout in trusts_file.parents:
         raise SystemExit('Imported trusts from the checkout: %s' % trusts_file)
     if 'site-packages' not in str(trusts_file) and 'dist-packages' not in str(trusts_file):
         raise SystemExit('trusts.__file__ is not a site-packages install: %s' % trusts_file)
-    core_file = Path(trusts.core.__file__).resolve()
-    if 'site-packages' not in str(core_file) and 'dist-packages' not in str(core_file):
-        raise SystemExit('trusts.core is not a site-packages install: %s' % core_file)
+    apps_file = Path(apps_mod.__file__).resolve()
+    if 'site-packages' not in str(apps_file) and 'dist-packages' not in str(apps_file):
+        raise SystemExit('trusts.apps is not a site-packages install: %s' % apps_file)
     typed_marker = Path(trusts.__file__).resolve().parent / 'py.typed'
     if not typed_marker.is_file():
         raise SystemExit('installed wheel missing trusts/py.typed')
-    if hasattr(BackendHandle, 'register_relationship'):
-        raise SystemExit('library wheel still exposes register_relationship')
-    import inspect
-    from collections.abc import Callable as AbcCallable
-    from typing import TypeVar, get_args, get_origin, get_type_hints
-
-    signature = inspect.signature(BackendHandle.register)
-    param_names = [name for name in signature.parameters if name != 'self']
-    expected_params = [
-        'trust', 'user', 'permission', 'content', 'condition', 'along',
-    ]
-    if param_names != expected_params:
-        raise SystemExit(
-            'register parameters are %r, expected %r' % (param_names, expected_params)
-        )
-    for name in expected_params:
-        if signature.parameters[name].kind != inspect.Parameter.KEYWORD_ONLY:
-            raise SystemExit('register parameter %s is not keyword-only' % name)
-    hints = get_type_hints(BackendHandle.register)
-    trust_hint = hints.get('trust')
-    if get_origin(trust_hint) is not type:
-        raise SystemExit('register trust annotation is not type[T]: %r' % trust_hint)
-    trust_args = get_args(trust_hint)
-    if len(trust_args) != 1 or not isinstance(trust_args[0], TypeVar):
-        raise SystemExit('register trust is not type[TypeVar]: %r' % trust_hint)
-    for role in ('user', 'permission', 'content'):
-        role_hint = hints.get(role)
-        parts = get_args(role_hint)
-        if str not in parts:
-            raise SystemExit('%s hint missing str: %r' % (role, role_hint))
-        callable_parts = [
-            part for part in parts if get_origin(part) is AbcCallable
-        ]
-        if len(callable_parts) != 1:
-            raise SystemExit('%s hint missing Callable: %r' % (role, role_hint))
-        callable_args = get_args(callable_parts[0])
-        if callable_args != ([trust_args[0]], object):
-            raise SystemExit(
-                '%s Callable args are %r, expected [TypeVar] + object'
-                % (role, callable_args)
-            )
-    condition_hint = hints.get('condition')
-    condition_parts = get_args(condition_hint)
-    if type(None) not in condition_parts:
-        raise SystemExit('condition hint missing None: %r' % condition_hint)
-    condition_callables = [
-        part for part in condition_parts if get_origin(part) is AbcCallable
-    ]
-    if len(condition_callables) != 1:
-        raise SystemExit('condition hint missing Callable: %r' % condition_hint)
-    if get_args(condition_callables[0]) != ([trust_args[0]], object):
-        raise SystemExit(
-            'condition Callable args are %r, expected [TypeVar] + object'
-            % (get_args(condition_callables[0]),)
-        )
-    if hints.get('return') is not RegisteredRelation:
-        raise SystemExit(
-            'register return annotation is %r, expected RegisteredRelation'
-            % hints.get('return')
-        )
+    assert_register_signature(Recorder.register)
     print('py.typed present')
-    print('register contextual typing', BackendHandle.register)
+    print('register contextual typing', Recorder.register)
 
     from django.apps import apps as django_apps
 
@@ -184,8 +219,6 @@ def main() -> int:
         pass
     else:
         raise SystemExit('library-only populate must not own label trusts_core')
-    if hasattr(trusts.apps, 'kernel_config') or hasattr(trusts.apps, 'AppConfig'):
-        raise SystemExit('library wheel still exposes kernel_config or AppConfig')
     if 'trusts.zero' in _sys.modules:
         raise SystemExit('wheel populate imported trusts.zero')
     installed_version = importlib.metadata.version('django-trusts')
@@ -205,32 +238,17 @@ def main() -> int:
             'TrustModelBackendMixin.__module__ is %r, expected trusts.backends'
             % TrustModelBackendMixin.__module__
         )
-    try:
-        importlib.import_module('trusts.core_backends')
-    except ModuleNotFoundError:
-        pass
-    else:
-        raise SystemExit('trusts.core_backends still imports from the library wheel')
-    if implementation_configs() != ():
-        raise SystemExit('library-only wheel must expose no implementation configs')
-    if configured_implementation_handles() != ():
-        raise SystemExit('library-only wheel must expose no implementation handles')
+    for config in django_apps.get_app_configs():
+        if isinstance(config, TrustsConfigMixin):
+            raise SystemExit(
+                'library-only populate must not install a TrustsConfigMixin'
+            )
     try:
         from trusts.backends import TrustModelBackend  # noqa: F401
     except ImportError:
         pass
     else:
         raise SystemExit('historical TrustModelBackend still imports')
-    try:
-        implementation_for_path('trusts.backends.TrustModelBackend')
-    except Exception as exc:
-        if 'No implementation owns' not in str(exc):
-            raise SystemExit('unexpected implementation_for_path error: %s' % exc)
-    else:
-        raise SystemExit('implementation_for_path succeeded without an owner')
-    if implementation_for_class(type(TrustModelBackendMixin()), required=False) is not None:
-        raise SystemExit('library-only wheel must not own the mixin class')
-
     import trusts.models as models_mod
     try:
         from trusts.models import Trust
@@ -248,77 +266,25 @@ def main() -> int:
     print('trusts.backends', backends_file)
     print('TrustModelBackendMixin', TrustModelBackendMixin)
     print('library apps', sorted(labels))
-    print('kernel_config absent')
-    print('TrustsImplementationConfig', TrustsImplementationConfig)
-    print('implementation_configs', implementation_configs())
-    print('AuthorizedQuerySet', AuthorizedQuerySet, AuthorizedManagerMixin, AuthorizedManager)
-    print('filter_authorized_scopes', filter_authorized_scopes)
-    print('ConditionLookup', ConditionLookup)
-    standalone = TrustsRegistry()
-    bound = standalone.condition_lookup
-    if bound is None:
-        raise SystemExit('TrustsRegistry did not self-bind condition lookup')
-    if bound.conditions is not standalone.conditions:
-        raise SystemExit('self-bound lookup does not wrap registry.conditions')
-    print('condition lookup self-bound')
-    print('trusts.core', TrustsRegistry, Ref, RegisteredRelation, RelationPlan)
-    print('permission_has_condition', permission_has_condition)
-    print('permission_condition_code', permission_condition_code)
-    print('PermissionConditionError', PermissionConditionError)
-    try:
-        from django_trusts import TQ  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        raise SystemExit('django_trusts still exports TQ')
-    try:
-        from django_trusts import condition_refs  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        raise SystemExit('django_trusts still exports condition_refs')
-    try:
-        from trusts.conditions import Expr  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        raise SystemExit('trusts.conditions still exports Expr')
-    try:
-        from trusts.conditions import condition_refs  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        raise SystemExit('trusts.conditions still exports condition_refs')
-    for _hidden in (
-        'ConditionLookup',
-        'ConditionRecord',
-        'ConditionRegistry',
-        'ModelIdentity',
-        'RegistryConditionLookup',
-        'compile_expression_q',
-        'evaluate_registered_expression',
-        'obsolete_legacy_callback_setting_enabled',
-        'validate_expression',
+    print('TrustsConfigMixin', TrustsConfigMixin)
+    for legacy_name in (
+        'AuthorizedQuerySet', 'AuthorizedManager', 'AuthorizedManagerMixin',
     ):
-        try:
-            getattr(__import__('trusts.conditions', fromlist=[_hidden]), _hidden)
-        except AttributeError:
-            pass
-        else:
-            raise SystemExit('trusts.conditions still exports %s' % _hidden)
-        try:
-            exec('from trusts.conditions import %s' % _hidden)
-        except ImportError:
-            pass
-        else:
-            raise SystemExit('trusts.conditions still imports %s' % _hidden)
-    print('public construction imports fail')
+        if hasattr(models_mod, legacy_name):
+            raise SystemExit('legacy %s still imports' % legacy_name)
+    print('PermittedQuerySet', PermittedQuerySet, PermittedManager)
+    print('filter_by_permitted_content', filter_by_permitted_content)
+    parsed = parse_perm_code('app.change_trust:own')
+    if parsed[2] != 'own':
+        raise SystemExit('parse_perm_code suffix is %r' % (parsed[2],))
+    print('parse_perm_code', parse_perm_code)
+    print('PermissionConditionError', PermissionConditionError)
     import trusts.decorators as decorators_mod
-    from trusts.decorators import authorization_required
-    if authorization_required is None:
-        raise SystemExit('library wheel lost authorization_required')
+    from trusts.decorators import permission_required
+    if permission_required is None:
+        raise SystemExit('library wheel lost permission_required')
     for _legacy in (
-        'P', 'R', 'K', 'G', 'O', 'permission_required', 'request_passes_test',
+        'P', 'R', 'K', 'G', 'O', 'request_passes_test',
     ):
         if hasattr(decorators_mod, _legacy):
             raise SystemExit(
@@ -336,7 +302,6 @@ def main() -> int:
     if 'trusts.zero' in decorators_src:
         raise SystemExit('library wheel decorators import Zero')
     print('legacy decorator family absent')
-    import importlib.util
 
     def _find_spec(name):
         try:

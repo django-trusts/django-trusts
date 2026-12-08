@@ -31,15 +31,15 @@ class NotReadyPopulateProbeConfig(AppConfig):
         from django.test.utils import CaptureQueriesContext
 
         from tests.myapp.models import Document
-        from trusts.core import TrustsConfigurationError
-        from trusts.decorators import authorization_required
+        from trusts.errors import TrustsConfigurationError
+        from trusts.decorators import permission_required
 
         if django_apps.ready:
             raise RuntimeError(
                 'issue201 not-ready probe ran after Apps.ready'
             )
 
-        @authorization_required(Document, 'myapp.change_document')
+        @permission_required(Document, 'myapp.change_document')
         def _edit(request, pk):
             return 'ok'
 

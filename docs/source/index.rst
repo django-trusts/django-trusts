@@ -23,37 +23,44 @@ model, or another relational structure owned by the application.
 
 ``django-trusts`` compiles these declarations into database queries via
 QuerySet, keeping permission decisions based on persisted truth. The same
-declarations support
-object checks, authorized querysets, permission enumeration, and decorators
+declarations support object checks, permitted querysets,
+``filter_by_permitted_content``, permission enumeration, and decorators
 for protecting views. The separate `security audit guide
-<https://github.com/django-trusts/django-trusts/blob/dev/SECURITY_AUDIT.md>`_
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md>`_
 defines the boundary these APIs enforce and the responsibilities that remain
 with the application.
 
 How permissions are represented
 --------------------------------
 
-A registered trust connects three paths:
+A registered trust connects a user, protected content, and a permission
+source:
 
 * **user** -- who is requesting access;
-* **permission** -- the operation being requested; and
+* **permission** -- a path that reaches Django permission objects directly; or
+* **group** -- a path that reaches Django ``auth.Group`` objects, whose
+  permissions are used indirectly; and
 * **content** -- the object being protected.
 
-All three paths begin from the same trust model. In the simplest case, that
-model has foreign keys to a user, a Django permission, and a protected object.
+``permission`` and ``group`` are mutually exclusive. All paths begin from the
+same trust model. In the simplest cases, that model connects the protected
+object to either a user and Django permission or a Django group.
 
 Multiple registered trusts may authorize the same kind of content. Each
-complete trust is an independent way to receive permission.
+trust is an independent way to receive permission.
 
 Installation
 ------------
 
-The current development version requires Python 3.12--3.14 and Django 6.1.
+django-trusts requires Python 3.12--3.14 and Django 6.1.
 
 .. code-block:: console
 
    python -m pip install "Django>=6.1,<6.2"
    python -m pip install "django-trusts @ git+https://github.com/django-trusts/django-trusts@dev"
+
+Every app that hosts Trusts registrations or a Trusts backend must extend
+``TrustsConfigMixin`` on its Django ``AppConfig``.
 
 Define the models
 -----------------
@@ -65,22 +72,22 @@ The application owns its protected content and trust models.
    # documents/models.py
 
    from django.conf import settings
-   from django.contrib.auth.models import Permission
+   from django.contrib.auth.models import Group, Permission
    from django.db import models
 
-   from trusts.query import AuthorizedManagerMixin
+   from trusts.models import PermittedQuerySetMixin, PermittedUsersMixin
 
 
-   class DocumentManager(AuthorizedManagerMixin, models.Manager):
+   class DocumentQuerySet(PermittedQuerySetMixin, models.QuerySet):
        pass
 
 
-   class Document(models.Model):
+   class Document(PermittedUsersMixin, models.Model):
        title = models.CharField(max_length=200)
        confidential = models.BooleanField(default=False)
 
-       # Adds Document.objects.authorized(user, permission).
-       objects = DocumentManager()
+       # Document.objects.filter(...).permitted(user, permission) chains.
+       objects = DocumentQuerySet.as_manager()
 
 
    class DocumentPermission(models.Model):
@@ -97,15 +104,78 @@ The application owns its protected content and trust models.
            on_delete=models.CASCADE,
        )
 
-``DocumentPermission`` is the trust model. Each trust record connects one
-user and one permission to one document.
 
-``AuthorizedManagerMixin`` adds
-``Document.objects.authorized(user, permission)`` to the application's own
-manager without replacing its other behavior. The concrete
-``AuthorizedManager`` remains available as a convenience for models that do
-not need a custom manager. Plain ``user.has_perm(permission, document)``
-object checks do not require either one.
+   class GroupDocumentPermission(models.Model):
+       group = models.ForeignKey(
+           Group,
+           on_delete=models.CASCADE,
+       )
+       document = models.ForeignKey(
+           Document,
+           on_delete=models.CASCADE,
+       )
+
+
+   class DocumentDelegation(models.Model):
+       delegate = models.ForeignKey(
+           settings.AUTH_USER_MODEL,
+           on_delete=models.CASCADE,
+           related_name="received_document_delegations",
+       )
+       sponsor = models.ForeignKey(
+           settings.AUTH_USER_MODEL,
+           on_delete=models.CASCADE,
+           related_name="sponsored_document_delegations",
+       )
+       document = models.ForeignKey(
+           Document,
+           on_delete=models.CASCADE,
+       )
+       permissions = models.ManyToManyField(Permission)
+       expires_at = models.DateTimeField()
+
+``DocumentPermission`` connects one user and one permission to one document.
+``GroupDocumentPermission`` connects a Django group to one document; users
+receive the group's permissions through group membership.
+``DocumentDelegation`` lets its delegate act within its sponsor's current
+permissions on one document, limited to the relationship's approved
+operations.
+
+``PermittedQuerySetMixin`` adds
+``permitted(permission, user, conditions=())`` to the application's
+queryset. ``as_manager()`` is enough when the application does not need
+its own manager class. An application that already owns a manager supplies
+the same queryset with ``from_queryset``:
+
+.. code-block:: python
+
+   class DocumentQuerySet(PermittedQuerySetMixin, models.QuerySet):
+       def published(self):
+           return self.filter(confidential=False)
+
+
+   class DocumentManager(models.Manager.from_queryset(DocumentQuerySet)):
+       pass
+
+
+   class Document(models.Model):
+       objects = DocumentManager()
+
+``PermittedQuerySet`` and
+``PermittedManager = Manager.from_queryset(PermittedQuerySet)`` are the
+concrete forms when no custom queryset is required. Plain
+``user.has_perm(permission, document)`` object checks do not require
+either one. ``.permitted(user, permission, conditions=(), *, extra_q=None)``
+is the content-list query. A string or saved ``auth.Permission`` keeps
+the registered user conditions, overrides, and relationship grants as the
+object check. A saved application-owned terminal matches by primary key.
+``extra_q`` is an optional ``Q`` ANDed in the same statement.
+
+``PermittedUsersMixin`` adds
+``document.get_permitted_users(permission)``, which returns the users whose
+object check succeeds for one document and permission. The optional
+``User.objects.permitted(document, permission)`` manager adapter asks the same
+question. Neither changes ``Document.objects``.
 
 Granting and revoking permission are ordinary changes to persisted application
 data:
@@ -155,49 +225,150 @@ Register the model paths when the application starts:
 
    # documents/apps.py
 
-   from trusts.apps import TrustsImplementationConfig
+   from django.apps import AppConfig
+
+   from trusts.apps import TrustsConfigMixin
 
 
-   class DocumentsConfig(TrustsImplementationConfig):
+   class DocumentsConfig(TrustsConfigMixin, AppConfig):
        name = "documents"
-       trusts_backend_paths = (
-           "documents.backends.DocumentBackend",
-       )
 
        def ready(self):
-           super().ready()
+           from trusts.functions import Now
 
-           from .models import Document, DocumentPermission
+           from .backends import DocumentBackend
+           from .models import (
+               Document,
+               DocumentDelegation,
+               DocumentPermission,
+               GroupDocumentPermission,
+           )
 
-           backend = self.configured_backend()
-           backend.register(
+           registry = DocumentBackend().get_registry()
+           registry.register(
                trust=DocumentPermission,
                user=lambda t: t.user,
                permission=lambda t: t.permission,
                content=lambda t: t.document,
            )
-           backend.add_named_filter(
+           registry.register(
+               trust=GroupDocumentPermission,
+               user=lambda t: t.group.user,
+               group=lambda t: t.group,
+               content=lambda t: t.document,
+           )
+           registry.register(
+               trust=DocumentDelegation,
+               delegate=lambda d: d.delegate,
+               sponsor=lambda d: d.sponsor,
+               content=lambda d: d.document,
+               condition=lambda d, p: (
+                   d.permissions.contains(p) & (d.expires_at > Now())
+               ),
+           )
+           registry.add_named_filter(
                Document,
                "non_confidential",
                predicate=lambda u, p, o: o.confidential != True,
            )
+           super().ready()
 
-``DocumentPermission`` is the trust model. The three paths identify the user,
-permission, and protected content associated with each trust record.
+The first registration reaches permission objects directly. The second reaches
+Django ``auth.Group`` objects; ``django-trusts`` follows each group's
+permissions. Applications do not append ``permissions`` to the ``group`` path.
+Each registration supplies either ``permission=`` or ``group=``, never both.
 
-``user``, ``permission``, and ``content`` each accept either a one-argument
-path lambda (the form in ``ready()`` above) or a Django ``__``
+A ``permission=`` path may also end on one forward to-many collection of
+``auth.Permission``. Zero or more forward to-one steps may precede that
+terminal step (``permissions`` or ``team__permissions``). To-one means a
+foreign key or one-to-one; to-many means a many-to-many. That is the
+relation shape, not a count of permission rows. A reverse many-to-many, or
+a collection that does not end on ``auth.Permission``, is rejected when the
+relationship is registered. An intermediate many-to-many is still rejected
+at registration; support for that shape is deferred and is not a design
+rejection. The collection still does not contribute to
+``get_group_permissions()``; only an explicit ``group=`` registration does.
+
+``user``, ``permission``, ``group``, and ``content`` each accept either a
+one-argument path lambda (the form in ``ready()`` above) or a Django ``__``
 path string. Both forms of the same registration are valid; the string
-equivalent is:
+equivalent of the first registration is:
 
 .. code-block:: python
 
-   backend.register(
+   registry.register(
        trust=DocumentPermission,
        user="user",
        permission="permission",
        content="document",
    )
+
+
+Delegate authority
+------------------
+
+A delegation lets a **delegate** act with a **sponsor**'s permissions on the
+protected content. For a requested permission,
+django-trusts requires the same delegation row, its selected content and
+condition, and sponsor authority on that content. Conditions that apply to
+the sponsor are described in :ref:`user conditions and overrides
+<user-conditions-and-overrides>`. The actor's own ordinary grants remain
+available as independent alternatives.
+
+The delegated ``condition=`` builder receives the relationship as a symbolic
+value and may receive the requested permission as a second symbolic value.
+The one-argument form applies row-only restrictions. The two-argument form in
+the example checks the requested permission against ``permissions`` and
+requires that the same relationship has not expired.
+Create the relationship and its scope with ordinary application data writes:
+
+.. code-block:: python
+
+   from datetime import timedelta
+   from django.utils import timezone
+
+   delegation = DocumentDelegation.objects.create(
+       delegate=automation_user,
+       sponsor=owner,
+       document=document,
+       expires_at=timezone.now() + timedelta(hours=1),
+   )
+   delegation.permissions.add(change_document)
+
+Permission checks keep the familiar Django spelling:
+
+.. code-block:: python
+
+   automation_user.has_perm(
+       "documents.change_document",
+       document,
+   )
+
+The same correlated permission rules drive object checks, permission enumeration,
+``QuerySet.permitted()``, users from content, and the lockfile.
+The sponsor's authority limits all of those checks.
+
+Several delegated relationship models may target the same content model. Each
+relationship provides another way to receive permission: its own delegate,
+content, condition, and sponsor authority are ANDed before that branch is
+ORed with the others. A branch cannot borrow another relationship's approval
+or sponsor.
+
+For ordinary and delegated registrations, ``content=`` may also reach a bounded content
+set rather than a foreign key on the relationship row. For example,
+``sponsor__personal_organization__repositories`` crosses a reverse one-to-one
+personal organization and then the one reverse one-to-many repository gateway.
+One or more reverse one-to-one relations may be chained as single-valued
+prefix hops before that gateway. A reverse one-to-one is not itself a
+supported content terminal or gateway.
+
+A sponsor's grant may use ``along=``. That bounded walk is part of the
+sponsor's authority on every object it reaches, including when the
+check is a delegation. A delegated registration may use ``along=`` on the
+same call. The delegate is allowed on an object only when the delegation walk
+and the sponsor's ordinary grant both reach that object. Each contributing
+sponsor grant's ``along=`` walk or direct match must reach the object.
+A delegate cannot sponsor a further delegation.
 
 
 Configure Django
@@ -237,6 +408,15 @@ Use Django's familiar object-permission API:
        document,
    )
 
+An ``auth.Permission`` matches an object only when ``Permission.content_type``
+is that object's content type. Asking a repository permission about an
+organization is a denial (``False``, and the codename is absent from
+``get_all_permissions`` and ``.permitted()``), including when one group
+holds both permissions and a registration reaches both models. A proxy
+model keeps its own content type. Any other permission terminal, including
+a custom model with a ``content_type`` foreign key, is still matched by
+primary key.
+
 List the user's permissions on an object:
 
 .. code-block:: python
@@ -244,19 +424,178 @@ List the user's permissions on an object:
    user.get_all_permissions(document)
    # {"documents.change_document"}
 
-Filter a queryset to the objects authorized for a particular permission:
+List only the permissions obtained through registered Django groups:
 
 .. code-block:: python
 
-   change_document = Permission.objects.get(
-       content_type__app_label="documents",
-       codename="change_document",
+   user.get_group_permissions(document)
+   # {"documents.change_document"}
+
+A ``group=`` registration participates in the same object checks, permission
+enumeration, and queryset filtering as a ``permission=`` registration. Its
+explicit group classification also lets ``get_group_permissions()`` select the
+group-derived subset.
+
+A ``permission=`` registration is not treated as group-derived merely because its
+``user=`` path crosses ``auth.Group``; only explicit ``group=`` registrations
+contribute to ``get_group_permissions()``.
+
+Filter a queryset to the objects permitted for a particular permission:
+
+.. code-block:: python
+
+   documents = Document.objects.permitted(
+       "documents.change_document",
+       user,
    )
 
-   documents = Document.objects.authorized(
+The permission may instead be the corresponding ``auth.Permission``
+instance. The queryset supplies the protected content model. A string is the
+``app_label.codename`` for that model's content type. ``.permitted()``,
+``has_perm``, and ``get_permitted_users`` bind the codename to the protected
+content model; they do not parse it to guess a model.
+
+A relationship-family backend participates only when it has an applicable
+``auth.Permission`` registration for the queryset model and owns every selected
+name as a queryable condition. Other backends contribute nothing. If none
+own the full set, the queryset is empty before SQL. In
+``permission_required``, the view is 403 or 404.
+``trusts.E008`` is removed. A runtime ``.permitted()`` call uses that
+same ownership rule and does not raise.
+
+A malformed permission or condition tuple returns an empty queryset before
+SQL. A well-formed permission for another content type produces an empty
+queryset. Named conditions remain explicit:
+
+.. code-block:: python
+
+   documents = Document.objects.permitted(
+       "documents.change_document",
        user,
-       change_document,
+       conditions=("non_confidential",),
    )
+
+Filter by permitted content
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``filter_by_permitted_content`` keeps rows of the queryset you pass when
+permitted content sits under those rows. The result is a lazy queryset of
+the same model.
+
+``permission`` is an ``auth.Permission`` instance. ``content`` is the protected
+model. ``conditions`` is the same tuple of named-filter names ``.permitted()``
+takes. ``backend`` is optional and defaults to the installed relationship
+backends; pass ``backend=`` to select one.
+
+A cabinet holds sheets. This call keeps the cabinets that have a sheet
+the user may read:
+
+.. code-block:: python
+
+   from trusts.decorators import filter_by_permitted_content
+
+   cabinets = filter_by_permitted_content(
+       Cabinet.objects.all(),
+       user,
+       read_sheet,
+       content=Sheet,
+   )
+
+List the users who may perform one permission on one object:
+
+.. code-block:: python
+
+   permitted_users = document.get_permitted_users(change_document)
+
+The permission may also use Django's string form:
+
+.. code-block:: python
+
+   permitted_users = document.get_permitted_users(
+       "documents.change_document",
+   )
+
+The result is a lazy queryset of the configured user model. Normal queryset
+operations remain available.
+
+Applications that own their user model may expose the same check on their
+existing user manager:
+
+.. code-block:: python
+
+   from trusts.models import PermittedUsersManagerMixin
+
+
+   class UserManager(PermittedUsersManagerMixin, ExistingUserManager):
+       pass
+
+After installing that manager on the application's user model, the equivalent
+user-side spelling is:
+
+.. code-block:: python
+
+   from django.contrib.auth import get_user_model
+
+
+   User = get_user_model()
+   permitted_users = User.objects.permitted(document, change_document)
+
+The manager method is spelled ``permitted`` because the manager already
+identifies the user model, and Django's ``get`` convention implies one row.
+This method returns a lazy queryset. Both spellings return the same rows.
+The user-manager mixin is optional; an application that cannot change its
+user manager uses ``content.get_permitted_users(perm)``. Stock ``auth.User``
+does not grow ``permitted``.
+
+.. _user-is-active-checks:
+
+.. _user-conditions-and-overrides:
+
+User conditions and overrides
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A user condition must hold for every grant. A user override permits the
+checked user without an ordinary grant.
+
+The only default condition is ``is_active``, if the field exists.
+No user override is registered by default.
+
+Set user conditions and overrides in ``AppConfig.ready()``, before
+registering permissions or delegations. For example, replace the activity
+condition:
+
+.. code-block:: python
+
+   registry = backend.get_registry()
+   registry.set_user_condition("is_active", lambda u: u.is_active)
+
+Setting the same name replaces that condition. Pass ``None`` to remove it:
+
+.. code-block:: python
+
+   registry.set_user_condition("is_active", None)
+
+Use ``skip_<name>=True`` to skip a condition for one Trusts check. For
+example, inspect an inactive user's grants:
+
+.. code-block:: python
+
+   documents = Document.objects.permitted(
+       "documents.change_document", user, skip_is_active=True,
+   )
+   users = document.get_permitted_users(
+       "documents.change_document", skip_is_active=True,
+   )
+
+Condition names must be Python identifiers with no name conflict; their
+lambdas must return Boolean expressions.
+
+Use ``set_user_override()`` to set the single override; setting another
+replaces it. Pass its current name with ``None`` to remove it.
+
+Django allows active superusers before asking backends; see the `security audit <https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#django-auths-checks-before-calling-backends>`_.
+
+.. _protect-a-view:
 
 Protect a view with the Trusts-only primary-key guard:
 
@@ -266,12 +605,12 @@ Protect a view with the Trusts-only primary-key guard:
 
    from django.http import HttpResponse
 
-   from trusts.decorators import authorization_required
+   from trusts.decorators import permission_required
 
    from .models import Document
 
 
-   @authorization_required(
+   @permission_required(
        Document,
        "documents.change_document",
        ("non_confidential",),
@@ -282,7 +621,11 @@ Protect a view with the Trusts-only primary-key guard:
 The guard binds only the URL keyword argument named ``pk`` to the model's
 primary-key field. It performs configuration preflight before candidate lookup;
 a missing object produces 404 and an existing unauthorized object produces
-403.
+403. Named ``skip_<name>`` values may be passed after ``conditions`` when a
+view deliberately needs one, for example
+``permission_required(Document, permission, (), skip_is_active=True)``.
+Those values are fixed when the decorator is created and forwarded to the
+Trusts check; they are not selected from request data.
 
 Object checks, permission enumeration, queryset filtering, and view protection
 consume the same normalized registrations.
@@ -290,16 +633,16 @@ consume the same normalized registrations.
 Named filters
 -------------
 
-A named filter further constrains an existing permission; it cannot grant
-permission by itself. Register it against the protected model during
-``AppConfig.ready()`` with ``backend.add_named_filter(...)``.
+A named filter further constrains an existing permission; it cannot permit
+by itself. Register it against the protected model during
+``AppConfig.ready()`` with ``registry.add_named_filter(...)``.
 
-Its predicate is a three-argument lambda or function: ``u`` is the requesting
+Its condition is a three-argument lambda or function: ``u`` is the requesting
 user, ``p`` is the requested permission, and ``o`` is the protected object. It
 must return a supported boolean expression that django-trusts can translate
 into the Django QuerySet used for authorization. The example above registers
 ``non_confidential`` against ``Document.confidential``. Object checks select
-one named filter with the ``:name`` suffix; ``authorization_required`` accepts
+one named filter with the ``:name`` suffix; ``permission_required`` accepts
 a tuple of names. Unsupported expressions fail registration.
 
 .. code-block:: python
@@ -315,27 +658,27 @@ API also supports paths through multiple relationships:
 
 .. code-block:: python
 
-   backend.register(
+   registry.register(
        trust=TeamDocumentPermission,
        user=lambda t: t.team.members,  # or "team__members"
        permission=lambda t: t.permission,  # or "permission"
        content=lambda t: t.document,  # or "document"
    )
 
-The ``condition=`` argument on ``register`` is a one-argument symbolic
-predicate rooted at the trust model. django-trusts invokes it once during
-registration and stores no callable. The 1.0 grammar is path equality
-(``==``), collection-rooted membership (``.contains(member)``), and
-conjunction (``&``). Parenthesize ``==`` when combining it with ``&``.
-Python ``in``, ``and`` / ``or`` / ``not``, and prebuilt ``All`` /
-``Equal`` / ``permission_in`` values are not accepted. ``.contains`` is a
+For an ordinary registration, the ``condition=`` argument is a one-argument
+symbolic condition rooted at the trust model. A delegated registration may
+use the same one-argument form for row-only restrictions or the two-argument
+form shown above when its relationship scope must compare with the requested
+permission. See
+:ref:`supported lambda expressions <supported-lambda-expressions>`.
+A prebuilt condition is not accepted. ``.contains`` is a
 reserved method on the condition proxy; a model field actually named
 ``contains`` cannot be walked there. ``predicate=`` is reserved and
-unsupported in 1.0.
+unsupported.
 
 .. code-block:: python
 
-   backend.register(
+   registry.register(
        trust=TeamDocumentPermission,
        user=lambda t: t.team.members,
        permission=lambda t: t.permission,
@@ -349,19 +692,91 @@ unsupported in 1.0.
 A relationship condition is always applied to its branch; a named filter is
 selected by an authorization caller. Neither can create permission by itself.
 
+.. _supported-lambda-expressions:
+
+Supported lambda expressions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A condition lambda accepts ``==``, ``!=``, ``<``, ``<=``, ``>``, ``>=``,
+``&``, ``|``, ``.contains(member)``, a bare boolean field, and comparison
+with a constant, including ``None``. ``~`` applies to a boolean field, to
+``Reachable(path)`` (below), and to ``&`` of those. Parenthesize comparisons when
+combining them with ``&`` or ``|``.
+
+Conditions combine using SQL three-valued logic: for example, True | Unknown
+is True. An ordinary comparison with a NULL operand or an unreachable field
+evaluates to Unknown. Only a final True permits the action.
+
+The supported functions come from ``trusts.functions``; Django's own versions
+are rejected by ``register()``. Arguments may be fields, typed constants, or
+nested supported functions.
+
+- ``Now()``: the database time when the query executes.
+- ``Lower(expression)``: lowercases text.
+- ``Coalesce(first, second, ...)``: the first non-null of two or more
+  compatible arguments.
+- ``Reachable(path)``: true when the path of relations, such as ``c.dept`` or
+  ``c.dept.unit``, reaches a related object, meaning the join along it found a
+  row. The path ends in a relation, a forward foreign key or reverse
+  one-to-one, not a field.
+
+For example:
+
+.. code-block:: python
+
+   from django.db.models import Value
+   from trusts.functions import Lower
+
+   condition=lambda d: Lower(d.name) == Lower(Value("BOB"))
+
+Use Django's ``Value`` for a literal string inside a function. The same
+expressions can be used in named filters.
+
+Clock precision and time-zone behavior of ``Now()`` follow the database
+backend. An evaluated queryset keeps its cached results; make a fresh
+check to check expiration again.
+
+Python ``in``, ``and`` / ``or`` / ``not``, unsupported calls, arithmetic,
+and indexing are rejected.
+
+A path lambda, a ``condition=`` lambda, and a delegated condition builder
+are evaluated only when registering and compiling, never during a
+permission query. A path lambda is limited to attribute access.
+
 Applications may register more than one valid path to the same content. A
-direct user grant and a team-derived grant can coexist, with either complete
+direct user grant and a team-derived grant can coexist, with either
 path providing permission.
 
 Inherited relationships
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-Inherited relationships are provisional. A bounded hierarchical walk may be
-declared with ``along=("parent", 8)`` on ``backend.register``.
-django-trusts evaluates the walk with a recursive common table expression
-rather than traversing the hierarchy in Python. The database combinations
-currently exercised by CI are recorded in the `support matrix
-<https://github.com/django-trusts/django-trusts/blob/dev/docs/support-matrix.md>`_.
+Content: along=
+^^^^^^^^^^^^^^^
+
+``along=`` declares bounded hierarchical reachability. The form is
+``along=(path, bound)``. The path is a ``__`` string or a path lambda.
+With ``along=(lambda t: t.node.inherits & t.node.parent, 8)``, a step
+from ``t.node`` to its parent requires ``t.node.inherits`` to be True. For example, ``along=("parent", 8)`` on
+``registry.register`` applies the same bounded walk to object checks,
+permitted-content querysets, permission enumeration, users from content, and
+lockfile output. See the `bounded-reach
+security audit
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#bounded-inherited-relationships>`_
+for the recursive query, the condition, and the database boundaries.
+
+.. _users-via:
+
+Users: via=
+^^^^^^^^^^^
+
+``via=`` reaches users by walking a relation from the grant. It takes the same
+``(path, bound)`` form as ``along=``, including a condition on the path.
+
+``along=`` and ``via=`` on the same registration are two walks. The user
+must be reached by ``via=`` and the object must be reached by ``along=``.
+
+See the `via= security audit
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#users-via>`_.
 
 Ordered allow and deny
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -372,6 +787,87 @@ provisional extension of django-trusts for ordered allow and deny policies.
 An example Windows declaration lives in
 `django-trusts-windows-acl
 <https://github.com/django-trusts/django-trusts-windows-acl>`_.
+
+Trusts lockfile
+---------------
+
+django-trusts can render its registered Trusts lockfile as reviewable
+output containing generated parameterized SQL:
+
+.. code-block:: console
+
+   python manage.py trusts_lockfile
+
+A host app opts in with ``management/commands/trusts_lockfile.py``:
+
+.. code-block:: python
+
+   from trusts.inspect.commands import LockfileCommand as Command
+
+This output is for examining the queries and noticing changes. It is not a
+public file format or an input API. Write the output to a lockfile:
+
+.. code-block:: console
+
+   python manage.py trusts_lockfile --lock
+
+The Django model check ``trusts.E009`` compares the generated bytes with the
+committed lockfile when the conventional file exists or
+``TRUSTS_LOCKFILE`` selects an explicit absolute path. Run
+``python manage.py check`` in CI and before deployment.
+
+.. note::
+
+   Example SQLite output for the direct ``DocumentPermission`` registration
+   above. The output is stable only for the same django-trusts version and
+   dependencies.
+
+.. code-block:: yaml
+
+   get_permitted_users:
+     params: ["$content.id", "user.is_active=True", "$content.app_label=\"documents\"", "$content.model=\"document\"", "skip_is_active=False", "$permission.codename"]
+     sql: |-
+       SELECT DISTINCT "auth_user"."id", "auth_user"."password", "auth_user"."last_login", "auth_user"."is_superuser", "auth_user"."username", "auth_user"."first_name", "auth_user"."last_name", "auth_user"."email", "auth_user"."is_staff", "auth_user"."is_active", "auth_user"."date_joined"
+       FROM "auth_user"
+       CROSS JOIN (
+         SELECT %s AS "content_id", %s AS "is_active", %s AS "app_label", %s AS "model"
+       ) "trusts_bind"
+       WHERE (((%s)
+             OR "auth_user"."is_active" = ("trusts_bind"."is_active")
+         )
+         AND EXISTS (
+           SELECT 1 AS "a"
+           FROM "documents_documentpermission" "V0"
+           INNER JOIN "auth_permission" "V2" ON ("V0"."permission_id" = "V2"."id")
+           INNER JOIN "django_content_type" "V3" ON ("V2"."content_type_id" = "V3"."id")
+           WHERE ("V0"."document_id" = ("trusts_bind"."content_id")
+               AND "V0"."permission_id" = (
+               SELECT "U0"."id" AS "pk"
+               FROM "auth_permission" "U0"
+               INNER JOIN "django_content_type" "U1" ON ("U0"."content_type_id" = "U1"."id")
+               WHERE ("U0"."codename" = %s
+                   AND "U1"."app_label" = ("trusts_bind"."app_label")
+                   AND "U1"."model" = ("trusts_bind"."model")
+               )
+               ORDER BY "U1"."app_label" ASC, "U1"."model" ASC, "U0"."codename" ASC
+               LIMIT 1
+             )
+               AND "V3"."app_label" = ("trusts_bind"."app_label")
+               AND "V3"."model" = ("trusts_bind"."model")
+               AND "V0"."user_id" = ("auth_user"."id")
+           )
+           LIMIT 1
+         ) )
+
+``TRUSTS_SQL_BIND_ONCE`` defaults to true and enables the one-row bind-table
+rewrite. Leave it enabled. Set it to false only if that SQL misbehaves;
+django-trusts then uses the plain queryset SQL. If the queryset does not have
+the Django query structure required by the rewrite, django-trusts keeps the
+plain SQL and logs a warning.
+
+See the `lockfile security audit guide
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/security-audit.md#trusts-lockfile>`_ for the
+renderer, dependency, connection, and enforcement boundaries.
 
 Reference implementations
 -------------------------
@@ -430,7 +926,7 @@ the explicit ``trusts.zero`` paths described in the `Zero migration guide
 <https://github.com/django-trusts/django-trusts-zero/blob/dev/migrates.md>`_.
 
 django-trusts keeps a terse migration-boundary record in `migrates.md
-<https://github.com/django-trusts/django-trusts/blob/dev/migrates.md>`_,
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/source/migrates.md>`_,
 while the supported 0.x migration guide is Zero's ``migrates.md``
 (linked above).
 
@@ -453,6 +949,6 @@ fail closed.
 
 Current Python, Django, database, and evaluation-strategy support is recorded
 in the `support matrix
-<https://github.com/django-trusts/django-trusts/blob/dev/docs/support-matrix.md>`_.
+<https://github.com/django-trusts/django-trusts/blob/dev/docs/dev/support-matrix.md>`_.
 
 Copyright BeeDesk, Inc., 2015--2026. Released under the BSD 2-Clause License.

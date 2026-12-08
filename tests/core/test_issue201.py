@@ -1,11 +1,11 @@
-"""#201 / #189 B2: authorization_required fail-closed boundaries.
+"""#201 / #189 B2: permission_required fail-closed boundaries.
 
-Public ``authorization_required`` declaration, readiness/preflight, and
+Public ``permission_required`` declaration, readiness/preflight, and
 supported-path bounds only. Does not restore legacy request decorators,
-patch ``granted`` / ``_authorization_grant_q`` / compiler internals, or
+patch ``permission_q`` / ``matching_q`` / compiler internals, or
 assert private registry/IR shape.
 
-``granted_q is None`` after a complete auth-Permission preflight is
+``permission_q is None`` after a complete auth-Permission preflight is
 deferred: ``PlanQueryCompiler.complete_exists`` and
 ``_plan_is_auth_permission`` share the records gate, so that 403/404
 split is not produced by a documented public configuration without a
@@ -25,12 +25,11 @@ from django.http import Http404, HttpRequest
 from django.test import SimpleTestCase, TestCase
 
 from tests.core import KernelHostRequiredMixin
-from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.models import Document, DocumentGrant
-from tests.runtests import KERNEL_SUITE, PAIR_KERNEL_SUITE
-from trusts.apps import implementation_for_path
-from trusts.core import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from tests.support import unbound_named_filters
+
+from trusts.errors import TrustsConfigurationError
+from trusts.decorators import permission_required
 
 
 PERM = 'myapp.change_document'
@@ -110,11 +109,11 @@ import django
 django.setup()
 from django.core.checks import run_checks
 from tests.myapp.models import Document
-from trusts.core import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.errors import TrustsConfigurationError
+from trusts.decorators import permission_required
 
 try:
-    authorization_required(
+    permission_required(
         Document, 'myapp.change_document', ('partial_201', ''),
     )
 except TrustsConfigurationError:
@@ -126,9 +125,8 @@ messages = [
     message for message in run_checks()
     if getattr(message, 'id', None) == 'trusts.E008'
 ]
-for message in messages:
-    if 'partial_201' in message.msg:
-        raise SystemExit('partial declaration leaked into trusts.E008')
+if messages:
+    raise SystemExit('trusts.E008 is retired')
 print('partial-declaration-ok')
 """
 
@@ -138,12 +136,12 @@ import os
 os.environ['DJANGO_SETTINGS_MODULE'] = 'tests.settings'
 import django
 django.setup()
+from django.core.exceptions import PermissionDenied
 from django.db import connection
-from django.http import HttpRequest
-from django.test.utils import CaptureQueriesContext
+from django.http import Http404, HttpRequest
 from tests.myapp.models import Document
-from trusts.core import TrustsConfigurationError
-from trusts.decorators import authorization_required
+from trusts.errors import TrustsConfigurationError
+from trusts.decorators import permission_required
 
 class _Principal(object):
     def __init__(self, *, superuser=False):
@@ -152,7 +150,7 @@ class _Principal(object):
         self.is_anonymous = False
         self.is_authenticated = True
 
-@authorization_required(Document, 'myapp.change_document', ('missing_201',))
+@permission_required(Document, 'myapp.change_document', ('missing_201',))
 def _missing(request, pk):
     return 'no'
 
@@ -163,47 +161,50 @@ def _request(user):
     request.META['SERVER_PORT'] = '80'
     return request
 
+table = Document._meta.db_table
+if table not in connection.introspection.table_names():
+    with connection.schema_editor() as editor:
+        editor.create_model(Document)
+
 for user in (_Principal(), _Principal(superuser=True)):
-    with CaptureQueriesContext(connection) as captured:
-        try:
-            _missing(_request(user), pk=1)
-        except TrustsConfigurationError as exc:
-            if 'missing_201' not in str(exc):
-                raise
-        else:
-            raise SystemExit('expected TrustsConfigurationError')
-    if captured.captured_queries:
-        raise SystemExit('missing-name probe issued SQL')
-print('missing-name-preflight-ok')
+    try:
+        _missing(_request(user), pk=1)
+    except (PermissionDenied, Http404):
+        pass
+    except TrustsConfigurationError:
+        raise SystemExit('missing name must not raise TrustsConfigurationError')
+    else:
+        raise SystemExit('expected denial')
+print('missing-name-denied-ok')
 """
 
 
-class AuthorizationRequiredDeclarationTest(TestCase):
+class PermissionRequiredDeclarationTest(TestCase):
     def test_declaration_rejects_invalid_permission_and_names_at_zero_sql(self):
         with self.assertNumQueries(0):
             with self.assertRaises(TypeError) as ctx:
-                authorization_required(Document, None)
+                permission_required(Document, None)
             self.assertIn('app_label.codename', str(ctx.exception))
             with self.assertRaises(TypeError):
-                authorization_required(Document, 123)
+                permission_required(Document, 123)
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                authorization_required(Document, '.change_document')
+                permission_required(Document, '.change_document')
             self.assertIn('app_label.codename', str(ctx.exception))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, 'myapp.')
+                permission_required(Document, 'myapp.')
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, '.')
+                permission_required(Document, '.')
             with self.assertRaises(TrustsConfigurationError) as ctx:
-                authorization_required(Document, PERM, ('',))
+                permission_required(Document, PERM, ('',))
             self.assertIn('malformed', str(ctx.exception))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, PERM, (' padded ',))
+                permission_required(Document, PERM, (' padded ',))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, PERM, ('has:colon',))
+                permission_required(Document, PERM, ('has:colon',))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(Document, PERM, (None,))
+                permission_required(Document, PERM, (None,))
             with self.assertRaises(TrustsConfigurationError):
-                authorization_required(
+                permission_required(
                     Document, PERM, ('non_confidential', ' bad'),
                 )
 
@@ -211,18 +212,18 @@ class AuthorizationRequiredDeclarationTest(TestCase):
         stdout = _run_isolated(_PARTIAL_DECLARATION_SOURCE)
         self.assertIn('partial-declaration-ok', stdout)
 
-    def test_missing_selected_name_fails_before_candidate_or_superuser(self):
+    def test_missing_selected_name_is_denied_without_raising(self):
         stdout = _run_isolated(_MISSING_NAME_SOURCE)
-        self.assertIn('missing-name-preflight-ok', stdout)
+        self.assertIn('missing-name-denied-ok', stdout)
 
 
-class AuthorizationRequiredPopulateReadinessTest(SimpleTestCase):
+class PermissionRequiredPopulateReadinessTest(SimpleTestCase):
     def test_populate_window_fails_closed_at_zero_sql(self):
         stdout = _run_isolated(_NOT_READY_POPULATE_SOURCE)
         self.assertIn('not-ready-populate-ok', stdout)
 
 
-class AuthorizationRequiredReadinessPreflightTest(
+class PermissionRequiredReadinessPreflightTest(
     KernelHostRequiredMixin, TestCase,
 ):
     def setUp(self):
@@ -245,26 +246,18 @@ class AuthorizationRequiredReadinessPreflightTest(
             document=self.secret, user=self.alice, permission=self.change,
         )
 
-    def test_unbound_selected_name_fails_before_candidate_or_superuser(self):
-        @authorization_required(Document, PERM, ('non_confidential',))
+    def test_unbound_selected_name_denies_without_raising(self):
+        @permission_required(Document, PERM, ('non_confidential',))
         def _filtered(request, pk):
             return 'ok'
 
-        registry = implementation_for_path(
-            DOCUMENT_BACKEND,
-        ).configured_backend().registry
-        previous = registry.condition_lookup
-        try:
-            registry.set_condition_lookup(None)
-            with self.assertNumQueries(0):
-                with self.assertRaises(TrustsConfigurationError) as ctx:
-                    _filtered(_request(self.alice), pk=self.open_doc.pk)
-                self.assertIn('non_confidential', str(ctx.exception))
-                with self.assertRaises(TrustsConfigurationError):
-                    _filtered(_request(self.superuser), pk=self.open_doc.pk)
-        finally:
-            registry.set_condition_lookup(previous)
-        self.assertIs(registry.condition_lookup, previous)
+        from tests.myapp.backends import DocumentBackend
+
+        with unbound_named_filters(DocumentBackend):
+            for user in (self.alice, self.superuser):
+                with self.assertNumQueries(1):
+                    with self.assertRaises(PermissionDenied):
+                        _filtered(_request(user), pk=self.open_doc.pk)
 
         with self.assertNumQueries(1):
             self.assertEqual(
@@ -275,11 +268,11 @@ class AuthorizationRequiredReadinessPreflightTest(
     def test_supported_grant_stays_one_sql_and_conditions_do_not_create_grants(
         self,
     ):
-        @authorization_required(Document, PERM)
+        @permission_required(Document, PERM)
         def _edit(request, pk):
             return 'ok'
 
-        @authorization_required(Document, PERM, ('non_confidential',))
+        @permission_required(Document, PERM, ('non_confidential',))
         def _filtered(request, pk):
             return 'ok'
 
@@ -303,7 +296,3 @@ class AuthorizationRequiredReadinessPreflightTest(
             _filtered(_request(self.bob), pk=self.open_doc.pk)
 
 
-class Issue201SuiteRegistrationTest(SimpleTestCase):
-    def test_module_is_on_kernel_and_pair_suites(self):
-        self.assertIn('tests.core.test_issue201', KERNEL_SUITE)
-        self.assertIn('tests.core.test_issue201', PAIR_KERNEL_SUITE)

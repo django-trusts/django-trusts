@@ -1,6 +1,6 @@
 from django.db import models
 
-from trusts.query import AuthorizedManager
+from trusts.models import PermittedManager
 
 
 class Repository(models.Model):
@@ -8,7 +8,7 @@ class Repository(models.Model):
 
     name = models.CharField(max_length=40)
 
-    objects = AuthorizedManager()
+    objects = PermittedManager()
 
     class Meta:
         app_label = 'gh_permissions'

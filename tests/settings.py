@@ -22,16 +22,20 @@ INSTALLED_APPS = (
     'tests.myapp.apps.DocumentConfig',
     'tests.gh_permissions.apps.GhPermissionsConfig',
     'tests.apps.TestsConfig',
+    'tests.core.pair_alpha.apps.PairAlphaConfig',
+    'tests.core.pair_beta.apps.PairBetaConfig',
 )
 
-# Test-app migrations depend on trusts.0001_initial (Zero-owned after C2).
+# These apps ship no migrations, so Django does not load trusts.0001_initial.
 MIGRATION_MODULES = {
     'trusts_tests': None,
     'myapp': None,
+    'pair_alpha': None,
+    'pair_beta': None,
 }
 
 AUTHENTICATION_BACKENDS = (
-    'tests.backends.HostTrustModelBackend',
+    'tests.kernel_host.backends.HostTrustModelBackend',
     'tests.myapp.backends.DocumentBackend',
 )
 
@@ -67,6 +71,20 @@ if os.environ.get('TRUSTS_TEST_DATABASE') == 'postgresql':
             'PASSWORD': os.environ.get('TRUSTS_PG_PASSWORD', 'postgres'),
             'HOST': os.environ.get('TRUSTS_PG_HOST', '127.0.0.1'),
             'PORT': os.environ.get('TRUSTS_PG_PORT', '5432'),
+        }
+    }
+elif os.environ.get('TRUSTS_TEST_DATABASE') == 'mysql':
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': os.environ.get('TRUSTS_MYSQL_NAME', 'trusts'),
+            'USER': os.environ.get('TRUSTS_MYSQL_USER', 'root'),
+            'PASSWORD': os.environ.get('TRUSTS_MYSQL_PASSWORD', 'root'),
+            'HOST': os.environ.get('TRUSTS_MYSQL_HOST', '127.0.0.1'),
+            'PORT': os.environ.get('TRUSTS_MYSQL_PORT', '3306'),
+            'OPTIONS': {
+                'charset': 'utf8mb4',
+            },
         }
     }
 else:

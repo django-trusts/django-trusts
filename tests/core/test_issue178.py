@@ -15,13 +15,14 @@ from django.contrib.auth.models import AnonymousUser, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase, override_settings
 
-from tests.backends import HostTrustModelBackend, MixinOnlyBackend
+from tests.kernel_host.backends import HostTrustModelBackend
+from tests.backends import MixinOnlyBackend
 from tests.core import KernelHostRequiredMixin
 from tests.kernel_host.apps import HOST_BACKEND
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
 from tests.myapp.models import Document, DocumentGrant
-from trusts.apps import implementation_for_path
+
 
 
 PERM = 'myapp.change_document'
@@ -60,7 +61,7 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
         self.host = HostTrustModelBackend()
         self.document_backend = DocumentBackend()
 
-    def _granted_qs(self, *documents):
+    def _permission_qs(self, *documents):
         return Document.objects.filter(pk__in=[document.pk for document in documents])
 
     def test_instance_enumeration_matches_has_perm(self):
@@ -97,9 +98,9 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
             user=self.alice,
             permission=self.change,
         )
-        one = self._granted_qs(self.document)
-        many = self._granted_qs(self.document, extra)
-        mixed = self._granted_qs(self.document, extra, self.other)
+        one = self._permission_qs(self.document)
+        many = self._permission_qs(self.document, extra)
+        mixed = self._permission_qs(self.document, extra, self.other)
 
         with self.assertNumQueries(2):
             self.assertEqual(
@@ -147,15 +148,11 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
             self.assertEqual(self.alice.get_all_permissions(many), {PERM})
 
     def test_other_path_and_duplicate_path_stay_empty_or_one_sql(self):
-        qs = self._granted_qs(self.document)
-        owner = implementation_for_path(DOCUMENT_BACKEND)
-        saved = owner.trusts_backend_paths
+        qs = self._permission_qs(self.document)
         mixin = MixinOnlyBackend()
-        try:
-            owner.trusts_backend_paths = (DOCUMENT_BACKEND, MIXIN)
-            with override_settings(AUTHENTICATION_BACKENDS=(
-                HOST_BACKEND, DOCUMENT_BACKEND, MIXIN,
-            )):
+        with override_settings(AUTHENTICATION_BACKENDS=(
+            HOST_BACKEND, DOCUMENT_BACKEND, MIXIN,
+        )):
                 with self.assertNumQueries(1):
                     self.assertEqual(
                         self.document_backend.get_all_permissions(self.alice, qs),
@@ -166,8 +163,6 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
                     self.assertEqual(mixin.get_group_permissions(self.alice, qs), set())
                     self.assertFalse(mixin.has_perm(self.alice, PERM, qs))
                 self.assertEqual(self.alice.get_all_permissions(qs), {PERM})
-        finally:
-            owner.trusts_backend_paths = saved
 
         # Repeated path string → two Django instances, not two registrations.
         # The one-SQL bound is per backend evaluation. Public dispatch
@@ -191,7 +186,8 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
         self.alice.user_permissions.add(self.change)
         inactive = get_user_model().objects.get(pk=self.alice.pk)
         inactive.is_active = False
-        qs = self._granted_qs(self.document)
+        inactive.save(update_fields=['is_active'])
+        qs = self._permission_qs(self.document)
 
         with self.assertNumQueries(0):
             self.assertFalse(self.host.has_perm(self.alice, PERM))
@@ -212,14 +208,6 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
             )
             self.assertFalse(self.alice.has_perm(PERM, {}))
             self.assertEqual(self.alice.get_all_permissions({}), set())
-            self.assertFalse(self.host.has_perm(inactive, PERM, self.document))
-            self.assertFalse(self.document_backend.has_perm(inactive, PERM, qs))
-            self.assertEqual(
-                self.document_backend.get_all_permissions(inactive, self.document),
-                set(),
-            )
-            self.assertFalse(inactive.has_perm(PERM, self.document))
-            self.assertEqual(inactive.get_all_permissions(self.document), set())
             anon = AnonymousUser()
             self.assertFalse(self.host.has_perm(anon, PERM, self.document))
             self.assertFalse(self.document_backend.has_perm(anon, PERM, qs))
@@ -229,6 +217,16 @@ class KernelMixinEnumerationTest(KernelHostRequiredMixin, TestCase):
             )
             self.assertFalse(anon.has_perm(PERM, self.document))
             self.assertEqual(anon.get_all_permissions(self.document), set())
+        self.assertFalse(self.host.has_perm(inactive, PERM, self.document))
+        self.assertFalse(self.document_backend.has_perm(inactive, PERM, qs))
+        self.assertEqual(
+            self.document_backend.get_all_permissions(inactive, self.document),
+            set(),
+        )
+        self.assertFalse(inactive.has_perm(PERM, self.document))
+        self.assertEqual(inactive.get_all_permissions(self.document), set())
+        inactive.is_active = True
+        inactive.save(update_fields=['is_active'])
 
         self.assertTrue(self.alice.has_perm(PERM, self.document))
 

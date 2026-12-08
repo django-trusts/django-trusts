@@ -1,7 +1,7 @@
-"""#151 C1: construct-time self-bind of Core's private condition lookup.
+"""#151 C1: the catalog's condition lookup is the frozen rows.
 
 Library-only proofs. Applications register builders; they do not import
-``trusts.conditions._ir`` or call ``set_condition_lookup``.
+``trusts.plan.conditions``.
 """
 
 import os
@@ -10,34 +10,30 @@ import sys
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.backends import ModelBackend
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection, models
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
-from django.test.utils import isolate_apps
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext, isolate_apps
 
 from tests.core import KernelHostRequiredMixin
 from tests.myapp.apps import DOCUMENT_BACKEND
 from tests.myapp.backends import DocumentBackend
 from tests.myapp.models import Document
-from trusts.apps import TrustsImplementationConfig, implementation_for_path
-from trusts.conditions import (
-    PermissionConditionError,
-    permission_condition_code,
-    permission_has_condition,
+from tests.support import (
+    built_catalog,
+    compiler,
+    configured_catalog,
+    published_class_catalog,
+    unbound_named_filters,
 )
-from trusts.conditions._ir import ConditionRecord, RegistryConditionLookup
-from trusts.core import TrustsConfigurationError, TrustsRegistry
+from trusts.backends import TrustModelBackendMixin
+from trusts.errors import PermissionConditionError
+from trusts.models import PermittedQuerySet, PermittedUsersMixin
 
 
 ROOT = Path(__file__).resolve().parents[2]
-
-PUBLIC_SURFACE_NAMES = (
-    'PermissionConditionBooleanError',
-    'PermissionConditionError',
-    'PermissionConditionNotQueryable',
-    'PermissionConditionUnsupported',
-    'permission_condition_code',
-    'permission_has_condition',
-)
 
 
 def _note_model():
@@ -71,96 +67,27 @@ class _IsolatedTables(object):
 
 
 class ConstructTimeSelfBindTest(SimpleTestCase):
-    def test_new_registry_self_binds_private_store_adapter(self):
-        registry = TrustsRegistry()
-        lookup = registry.condition_lookup
-        self.assertIsInstance(lookup, RegistryConditionLookup)
-        self.assertIs(lookup.conditions, registry.conditions)
-        self.assertFalse(registry.frozen)
 
     def test_handles_do_not_share_lookup_or_store(self):
-        left = TrustsRegistry()
-        right = TrustsRegistry()
-        self.assertIsNot(left.conditions, right.conditions)
-        self.assertIsNot(left.condition_lookup, right.condition_lookup)
-        self.assertIs(left.condition_lookup.conditions, left.conditions)
-        self.assertIs(right.condition_lookup.conditions, right.conditions)
-
-    def test_freeze_and_ready_do_not_bind_or_rebind(self):
-        import inspect
-
-        registry = TrustsRegistry()
-        lookup = registry.condition_lookup
-        registry.freeze()
-        self.assertTrue(registry.frozen)
-        self.assertIs(registry.condition_lookup, lookup)
-        self.assertIs(lookup.conditions, registry.conditions)
-        self.assertNotIn(
-            'set_condition_lookup',
-            inspect.getsource(TrustsRegistry.freeze),
+        left = compiler()
+        right = compiler()
+        left.add_named_filter(
+            Document, 'own', lambda u, p, o: o.title == 'keep',
         )
-        self.assertNotIn(
-            'RegistryConditionLookup',
-            inspect.getsource(TrustsRegistry.freeze),
+        right.add_named_filter(
+            Document, 'own', lambda u, p, o: o.title == 'drop',
         )
-        self.assertNotIn(
-            'set_condition_lookup',
-            inspect.getsource(TrustsImplementationConfig.ready),
-        )
-        self.assertNotIn(
-            'RegistryConditionLookup',
-            inspect.getsource(TrustsImplementationConfig.ready),
+        self.assertIsNot(
+            built_catalog(left).named_filters,
+            built_catalog(right).named_filters,
         )
 
-    def test_public_conditions_surface_stays_six_names(self):
-        import django_trusts
-        import trusts.conditions as conditions_mod
-
-        self.assertEqual(tuple(conditions_mod.__all__), PUBLIC_SURFACE_NAMES)
-        self.assertFalse(hasattr(conditions_mod, 'RegistryConditionLookup'))
-        self.assertFalse(hasattr(conditions_mod, 'ConditionRegistry'))
-        self.assertFalse(hasattr(django_trusts, 'RegistryConditionLookup'))
-        self.assertTrue(permission_has_condition('change_note:own'))
-        self.assertEqual(permission_condition_code('change_note:own'), 'own')
-
-    def test_companion_pin_is_exact_zero_candidate(self):
-        z_methods = 'd413bde81738966930c5733e3971bbfe8b350bf7'
-        stale_r5a = '462c83b59edfb51011b4373e8214b2daaab7f500'
-        stale_38 = 'c7dc4f11f728ad3c4c22249e471daa4bf9849404'
-        stale_191 = '517307170f954f187da78c56e236ec1779c46e29'
-        stale_181 = 'f50946f7112702a41bd63a3e044b44a0d4ec3297'
-        stale = '841004af49687c31c466ed03dbfd4f8ce9c7f153'
-        prior_merged_zero = '2e3cccedb92b4cf85e9d6a3cd2d51821aad1d716'
-        pairing = {
-            'ci': (ROOT / '.github' / 'workflows' / 'ci.yml').read_text(),
-            'wheels': (ROOT / 'scripts' / 'verify-companion-wheels.py').read_text(),
-            'runner': (ROOT / 'scripts' / 'run-z1-pair-tests.py').read_text(),
-        }
-        self.assertIn(z_methods, pairing['ci'])
-        self.assertIn(z_methods, pairing['wheels'])
-        self.assertIn('COMPANION_ZERO_SHA: %s' % z_methods, pairing['ci'])
-        self.assertIn("ZERO_HEAD = '%s'" % z_methods, pairing['wheels'])
-        for name, text in pairing.items():
-            self.assertNotIn(stale, text, name)
-            self.assertNotIn(stale_r5a, text, name)
-            self.assertNotIn(stale_38, text, name)
-            self.assertNotIn(stale_181, text, name)
-            self.assertNotIn(stale_191, text, name)
-            self.assertNotIn(prior_merged_zero, text, name)
-        self.assertNotIn('OMIT_ZERO_UNBOUND_DEFAULT', pairing['runner'])
-        self.assertNotIn(
-            'test_unbound_is_none_and_bind_is_zero_sql',
-            pairing['runner'],
-        )
-
-    def test_host_docs_do_not_import_or_bind_ir_lookup(self):
-        apps_text = (ROOT / 'tests' / 'myapp' / 'apps.py').read_text()
-        readme = (ROOT / 'README.md').read_text()
-        rst = (ROOT / 'docs' / 'source' / 'index.rst').read_text()
-        for text in (apps_text, readme, rst):
-            self.assertNotIn('RegistryConditionLookup', text)
-            self.assertNotIn('trusts.conditions._ir', text)
-            self.assertNotIn('set_condition_lookup', text)
+    def test_build_freezes_a_lookup_the_factory_does_not_keep(self):
+        registry = compiler()
+        built = built_catalog(registry)
+        again = built_catalog(registry)
+        self.assertIs(built, again)
+        self.assertFalse(hasattr(registry, 'filter_lookup'))
 
 
 class ImportOrderStandaloneConstructionTest(SimpleTestCase):
@@ -186,103 +113,71 @@ class ImportOrderStandaloneConstructionTest(SimpleTestCase):
         )
         return result.stdout
 
-    def test_import_core_then_construct_does_not_preload_ir(self):
+    def test_rewrites_import_does_not_load_the_factory(self):
+        source = (ROOT / 'trusts' / 'plan' / 'rewrites.py').read_text()
+        self.assertNotIn('trusts.compile.compilers', source)
         stdout = self._run_isolated(
-            'import sys\n'
-            'import trusts.core\n'
-            'assert "trusts.conditions._ir" not in sys.modules\n'
-            'registry = trusts.core.TrustsRegistry()\n'
-            'assert "trusts.conditions._ir" in sys.modules\n'
-            'lookup = registry.condition_lookup\n'
-            'assert lookup is not None\n'
-            'assert lookup.conditions is registry.conditions\n'
-            'print("core-then-construct-ok")\n'
-        )
-        self.assertIn('core-then-construct-ok', stdout)
-
-    def test_apps_registers_meta_option_without_loading_core_or_ir(self):
-        stdout = self._run_isolated(
-            'import sys\n'
-            'import trusts.apps\n'
-            'from django.db.models import options as model_options\n'
-            'assert "permission_conditions" in model_options.DEFAULT_NAMES\n'
-            'assert "trusts.core" not in sys.modules\n'
-            'assert "trusts.conditions._ir" not in sys.modules\n'
-            'print("apps-option-ok")\n'
-        )
-        self.assertIn('apps-option-ok', stdout)
-
-    def test_import_ir_then_construct_is_not_circular(self):
-        stdout = self._run_isolated(
-            'import trusts.conditions._ir\n'
-            'import trusts.core\n'
-            'registry = trusts.core.TrustsRegistry()\n'
-            'lookup = registry.condition_lookup\n'
-            'assert isinstance(\n'
-            '    lookup, trusts.conditions._ir.RegistryConditionLookup,\n'
+            'from django.conf import settings\n'
+            'settings.configure(\n'
+            '    SECRET_KEY="rewrites-import",\n'
+            '    USE_TZ=True,\n'
+            '    INSTALLED_APPS=[\n'
+            '        "django.contrib.contenttypes",\n'
+            '        "django.contrib.auth",\n'
+            '    ],\n'
+            '    DATABASES={"default": {\n'
+            '        "ENGINE": "django.db.backends.sqlite3",\n'
+            '        "NAME": ":memory:",\n'
+            '    }},\n'
             ')\n'
-            'assert lookup.conditions is registry.conditions\n'
-            'print("ir-then-construct-ok")\n'
+            'import django\n'
+            'django.setup()\n'
+            'import sys\n'
+            'import trusts.plan.rewrites\n'
+            'assert "trusts.compile.compilers" not in sys.modules\n'
+            'from trusts.plan.rewrites import bind_once\n'
+            'assert bind_once is trusts.plan.rewrites.bind_once\n'
+            'assert "trusts.compile.compilers" not in sys.modules\n'
+            'print("rewrites-without-factory")\n'
         )
-        self.assertIn('ir-then-construct-ok', stdout)
+        self.assertIn('rewrites-without-factory', stdout)
 
 
 class LiveEnsureSelfBindTest(KernelHostRequiredMixin, SimpleTestCase):
     def test_live_ensure_registry_is_self_bound_without_host_wiring(self):
-        owner = implementation_for_path(DOCUMENT_BACKEND)
-        registry = owner.configured_backend().registry
-        self.assertTrue(registry.frozen)
-        lookup = registry.condition_lookup
-        self.assertIsInstance(lookup, RegistryConditionLookup)
-        self.assertIs(lookup.conditions, registry.conditions)
+        catalog = configured_catalog(DOCUMENT_BACKEND)
+        found = {
+            (model, code)
+            for (_label, code), (model, _tree) in catalog.named_filters.items()
+        }
+        self.assertIn((Document, 'non_confidential'), found)
 
 
 class OverrideUnbindAndFailClosedTest(KernelHostRequiredMixin, TestCase):
-    def test_explicit_unbind_and_partial_bind_do_not_mutate_wrongly(self):
-        registry = TrustsRegistry()
-        default = registry.condition_lookup
-        self.assertIs(default.conditions, registry.conditions)
-
-        class OnlyRecord(object):
-            def record_for(self, model, cond_code):
-                return None
-
-        with self.assertRaises(TrustsConfigurationError):
-            registry.set_condition_lookup(OnlyRecord())
-        self.assertIs(registry.condition_lookup, default)
-
-        registry.set_condition_lookup(None)
-        self.assertIsNone(registry.condition_lookup)
-        registry.set_condition_lookup(default)
-        self.assertIs(registry.condition_lookup, default)
+    def test_catalog_uses_the_shapes_lookup(self):
+        registry = compiler()
+        shape = registry.compile()
+        self.assertNotIn(
+            (Document._meta.label, 'missing'), shape.named_filters,
+        )
+        self.assertIs(registry.compile(), shape)
 
     def test_unknown_condition_fail_closes_through_supported_backend_path(self):
         backend = DocumentBackend()
         document = Document(title='probe')
         user = get_user_model()(username='probe-151')
-        record, extra_q = backend._condition_overlay(
-            'myapp.change_document:missing', document, user,
-        )
-        self.assertIsNone(record)
-        self.assertIsNone(extra_q)
+        self.assertFalse(backend.has_perm(
+            user, 'myapp.change_document:missing', document,
+        ))
 
-    def test_explicit_unbind_fail_closes_named_condition_overlay(self):
+    def test_missing_named_condition_denies(self):
         backend = DocumentBackend()
-        registry = backend._own_handle().registry
-        previous = registry.condition_lookup
         document = Document(title='unbind')
         user = get_user_model()(username='unbind-151')
-        try:
-            registry.set_condition_lookup(None)
-            with self.assertRaises(AttributeError):
-                backend._condition_overlay(
-                    'myapp.change_document:non_confidential',
-                    document,
-                    user,
-                )
-        finally:
-            registry.set_condition_lookup(previous)
-        self.assertIs(registry.condition_lookup, previous)
+        with unbound_named_filters(DocumentBackend):
+            self.assertFalse(DocumentBackend().has_perm(
+                user, 'myapp.change_document:non_confidential', document,
+            ))
 
 
 @isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
@@ -290,23 +185,33 @@ class NamedConditionCompilationTest(TransactionTestCase):
     def test_zero_sql_construction_registration_and_finalization(self):
         Note = _note_model()
         with self.assertNumQueries(0):
-            registry = TrustsRegistry()
-            lookup = registry.condition_lookup
-            self.assertIs(lookup.conditions, registry.conditions)
-            registry.register_permission_condition(
+            registry = compiler()
+            registry.add_named_filter(
                 Note, 'owned', lambda u, p, o: u == o.owner,
             )
-            registry.freeze()
-        self.assertTrue(registry.frozen)
-        self.assertIs(registry.condition_lookup, lookup)
-        self.assertIsNotNone(
-            registry.get_permission_condition_record(Note, 'owned'),
-        )
+            built = built_catalog(registry)
+        found = {
+            code
+            for (_label, code), (model, _tree) in built.named_filters.items()
+            if model is Note
+        }
+        self.assertIn('owned', found)
 
     def test_core_only_named_condition_compiles_through_supported_calls(self):
         Note = _note_model()
         User = get_user_model()
-        with _IsolatedTables(Note):
+
+        class NoteGrant(models.Model):
+            note = models.ForeignKey(Note, on_delete=models.CASCADE)
+            user = models.ForeignKey(User, on_delete=models.CASCADE)
+            permission = models.ForeignKey(
+                Permission, on_delete=models.CASCADE,
+            )
+
+            class Meta:
+                app_label = 'trusts_tests'
+
+        with _IsolatedTables(Note, NoteGrant):
             alice = User.objects.create_user(
                 'alice-151', 'alice-151@example.com', 'x',
             )
@@ -315,72 +220,297 @@ class NamedConditionCompilationTest(TransactionTestCase):
             )
             keep = Note.objects.create(title='keep', owner=alice)
             drop = Note.objects.create(title='drop', owner=bob)
-            registry = TrustsRegistry()
+            change = Permission.objects.create(
+                content_type=ContentType.objects.get_for_model(Note),
+                codename='change_note',
+                name='Can change note',
+            )
+            for holder in (alice, bob):
+                for row in (keep, drop):
+                    NoteGrant.objects.create(
+                        note=row, user=holder, permission=change,
+                    )
+            registry = compiler()
+            registry.register(
+                trust=NoteGrant,
+                user='user',
+                permission='permission',
+                content='note',
+            )
             with self.assertNumQueries(0):
-                registry.register_permission_condition(
+                registry.add_named_filter(
                     Note, 'owned', lambda u, p, o: u == o.owner,
                 )
-            lookup = registry.condition_lookup
-            self.assertIs(lookup.conditions, registry.conditions)
-            record = lookup.record_for(Note, 'owned')
-            self.assertIsNotNone(record)
-            self.assertIs(
-                record,
-                registry.get_permission_condition_record(Note, 'owned'),
-            )
-            perm = 'trusts_tests.change_note:owned'
-            compiled = lookup.compile_q(Note, perm, alice)
-            stored = registry.compile_registered_condition_q(Note, perm, alice)
-            self.assertEqual(str(compiled), str(stored))
-            listed = set(Note.objects.filter(compiled).values_list('pk', flat=True))
-            self.assertEqual(listed, {keep.pk})
-            self.assertNotIn(drop.pk, listed)
-            self.assertTrue(
-                registry.evaluate_permission_condition(
-                    Note, 'owned', alice, 'trusts_tests.change_note', keep,
-                )
-            )
-            self.assertFalse(
-                registry.evaluate_permission_condition(
-                    Note, 'owned', alice, 'trusts_tests.change_note', drop,
-                )
+            built = built_catalog(registry)
+            code = 'trusts_tests.change_note:owned'
+            self.assertTrue(built.has_perm(alice, code, keep))
+            self.assertFalse(built.has_perm(alice, code, drop))
+            self.assertTrue(built.has_perm(bob, code, drop))
+            self.assertFalse(built.has_perm(bob, code, keep))
+            self.assertEqual(
+                set(built.permitted_users(keep, code).values_list(
+                    'pk', flat=True,
+                )),
+                {alice.pk},
             )
 
-    def test_unknown_unbound_and_malformed_fail_closed(self):
+    def test_unknown_and_malformed_fail_closed(self):
         Note = _note_model()
         User = get_user_model()
-        with _IsolatedTables(Note):
+
+        class NoteGrant(models.Model):
+            note = models.ForeignKey(Note, on_delete=models.CASCADE)
+            user = models.ForeignKey(User, on_delete=models.CASCADE)
+            permission = models.ForeignKey(
+                Permission, on_delete=models.CASCADE,
+            )
+
+            class Meta:
+                app_label = 'trusts_tests'
+
+        with _IsolatedTables(Note, NoteGrant):
             alice = User.objects.create_user(
                 'alice-151u', 'alice-151u@example.com', 'x',
             )
-            note = Note.objects.create(title='n', owner=alice)
-            registry = TrustsRegistry()
-            lookup = registry.condition_lookup
-            self.assertIsNone(lookup.record_for(Note, 'missing'))
-            with self.assertRaises(AttributeError) as missing:
-                registry.compile_registered_condition_q(
-                    Note, 'trusts_tests.change_note:missing', alice,
-                )
-            self.assertIn('missing', str(missing.exception))
-            with self.assertRaises(TypeError):
-                registry.register_permission_condition(
-                    Note, 'typo', 'not-a-builder',
-                )
-            self.assertIsNone(
-                registry.get_permission_condition_record(Note, 'typo'),
+            keep = Note.objects.create(title='keep', owner=alice)
+            change = Permission.objects.create(
+                content_type=ContentType.objects.get_for_model(Note),
+                codename='change_note',
+                name='Can change note',
             )
+            NoteGrant.objects.create(note=keep, user=alice, permission=change)
+            registry = compiler()
+            with self.assertRaises(TypeError):
+                registry.add_named_filter(Note, 'typo', 'not-a-builder')
             with self.assertRaises(PermissionConditionError):
-                registry.register_permission_condition(
+                registry.add_named_filter(
                     Note, 'typo', lambda u, p, o: u == o.nope,
                 )
-            self.assertIsNone(
-                registry.get_permission_condition_record(Note, 'typo'),
+            registry.add_named_filter(
+                Note, 'typo', lambda u, p, o: u == o.owner,
             )
-            registry.conditions._records[(Note._meta.label, 'empty')] = (
-                ConditionRecord(model=Note)
+            registry.register(
+                trust=NoteGrant,
+                user='user',
+                permission='permission',
+                content='note',
             )
-            with self.assertRaises(PermissionConditionError) as unbound:
-                registry.evaluate_permission_condition(
-                    Note, 'empty', alice, 'trusts_tests.change_note', note,
+            built = built_catalog(registry)
+            self.assertTrue(built.has_perm(
+                alice, 'trusts_tests.change_note', keep,
+            ))
+            self.assertFalse(built.has_perm(
+                alice, 'trusts_tests.change_note:missing', keep,
+            ))
+            self.assertTrue(built.has_perm(
+                alice, 'trusts_tests.change_note:typo', keep,
+            ))
+
+
+class _SavedBackend(TrustModelBackendMixin, ModelBackend):
+    pass
+
+
+PERM_151 = 'trusts_tests.change_savednote'
+_SAVED_BACKEND = 'tests.core.test_issue151._SavedBackend'
+
+
+def _saved_models():
+    User = get_user_model()
+
+    class SavedMark(models.Model):
+
+        class Meta:
+            app_label = 'trusts_tests'
+            db_table = 'issue151_saved_mark'
+
+    class SavedNote(PermittedUsersMixin, models.Model):
+        owner = models.ForeignKey(
+            User, null=True, on_delete=models.CASCADE, related_name='+',
+        )
+        status = models.CharField(max_length=20, null=True)
+        label = models.ForeignKey(
+            SavedMark, null=True, on_delete=models.CASCADE, related_name='+',
+        )
+        marks = models.ManyToManyField(SavedMark, related_name='+')
+        objects = models.Manager.from_queryset(PermittedQuerySet)()
+
+        class Meta:
+            app_label = 'trusts_tests'
+            db_table = 'issue151_saved_note'
+
+    class SavedGrant(models.Model):
+        note = models.ForeignKey(SavedNote, on_delete=models.CASCADE)
+        user = models.ForeignKey(
+            User, on_delete=models.CASCADE, related_name='+',
+        )
+        permission = models.ForeignKey(Permission, on_delete=models.CASCADE)
+
+        class Meta:
+            app_label = 'trusts_tests'
+            db_table = 'issue151_saved_grant'
+
+    return SavedMark, SavedNote, SavedGrant
+
+
+@isolate_apps('tests', 'django.contrib.auth', 'django.contrib.contenttypes')
+class SavedInstanceConditionTest(TransactionTestCase):
+    """A saved instance runs the named filter as SQL against the stored row."""
+
+    def test_saved_instance_matrix_matches_permitted(self):
+        User = get_user_model()
+        SavedMark, SavedNote, SavedGrant = _saved_models()
+        with _IsolatedTables(SavedMark, SavedNote, SavedGrant):
+            factory = compiler(path=_SAVED_BACKEND)
+            factory.register(
+                trust=SavedGrant, user='user', permission='permission',
+                content='note',
+            )
+            filters = {
+                'blank': (
+                    lambda u, p, o: o.status == None,  # noqa: E711
+                    lambda row: row.status is None,
+                ),
+                'marked': (
+                    lambda u, p, o: o.marks.contains(o.label),
+                    lambda row: (
+                        row.label_id is not None
+                        and row.marks.filter(pk=row.label_id).exists()
+                    ),
+                ),
+                'owned': (
+                    lambda u, p, o: u == o.owner,
+                    lambda row, user: row.owner_id == user.pk,
+                ),
+                'codec': (
+                    lambda u, p, o: p == PERM_151,
+                    lambda row: True,
+                ),
+                'other_codec': (
+                    lambda u, p, o: p == 'trusts_tests.delete_savednote',
+                    lambda row: False,
+                ),
+                'staff_blank': (
+                    lambda u, p, o: u.is_staff & (o.status == None),  # noqa: E711
+                    lambda row, user: user.is_staff is True and row.status is None,
+                ),
+            }
+            for code, (builder, _allowed) in filters.items():
+                factory.add_named_filter(SavedNote, code, builder)
+            with published_class_catalog(
+                _SavedBackend, factory,
+            ), override_settings(AUTHENTICATION_BACKENDS=(_SAVED_BACKEND,)):
+                alice = User.objects.create_user('alice-151s', password='x')
+                alice.is_staff = True
+                alice.save(update_fields=['is_staff'])
+                bob = User.objects.create_user('bob-151s', password='x')
+                dormant = User.objects.create_user('dormant-151s', password='x')
+                dormant.is_staff = True
+                dormant.is_active = False
+                dormant.save(update_fields=['is_staff', 'is_active'])
+                mark_a = SavedMark.objects.create()
+                mark_b = SavedMark.objects.create()
+                change = Permission.objects.create(
+                    content_type=ContentType.objects.get_for_model(SavedNote),
+                    codename='change_savednote',
+                    name='Can change saved note',
                 )
-            self.assertIn('unbound', str(unbound.exception))
+                open_row = SavedNote.objects.create(owner=alice, status='open')
+                blank = SavedNote.objects.create(
+                    owner=bob, status=None, label=mark_a,
+                )
+                blank.marks.add(mark_a)
+                for holder in (alice, bob, dormant):
+                    for row in (open_row, blank):
+                        SavedGrant.objects.create(
+                            note=row, user=holder, permission=change,
+                        )
+                rows = (
+                    SavedNote.objects.get(pk=open_row.pk),
+                    SavedNote.objects.get(pk=blank.pk),
+                )
+                users = (
+                    User.objects.get(pk=alice.pk),
+                    User.objects.get(pk=bob.pk),
+                )
+                checker = _SavedBackend()
+                for code, (_builder, allowed) in filters.items():
+                    filtered = '%s:%s' % (PERM_151, code)
+                    for user in users:
+                        for row in rows:
+                            try:
+                                expected = allowed(row, user)
+                            except TypeError:
+                                expected = allowed(row)
+                            with self.subTest(
+                                code=code, user=user.username, row=row.pk,
+                            ):
+                                with CaptureQueriesContext(connection) as held_queries:
+                                    held = user.has_perm(filtered, row)
+                                with CaptureQueriesContext(connection) as via_queries:
+                                    via = SavedNote.objects.permitted(
+                                        user, PERM_151, conditions=(code,),
+                                    ).filter(pk=row.pk).exists()
+                                self.assertEqual(
+                                    len(held_queries), len(via_queries),
+                                )
+                                self.assertLessEqual(len(held_queries), 1)
+                                if expected:
+                                    self.assertEqual(len(held_queries), 1)
+                                self.assertEqual(held, expected)
+                                self.assertEqual(held, via)
+                stale = SavedNote.objects.get(pk=blank.pk)
+                stale.status = 'shut'
+                stale.label = mark_b
+                stale.owner = alice
+                with self.assertNumQueries(1):
+                    self.assertTrue(bob.has_perm('%s:blank' % PERM_151, stale))
+                with self.assertNumQueries(1):
+                    self.assertTrue(bob.has_perm('%s:marked' % PERM_151, stale))
+                with self.assertNumQueries(1):
+                    self.assertFalse(alice.has_perm('%s:owned' % PERM_151, stale))
+                self.assertEqual(stale.status, 'shut')
+                self.assertEqual(stale.label_id, mark_b.pk)
+                self.assertEqual(stale.owner_id, alice.pk)
+                with self.assertNumQueries(1):
+                    self.assertFalse(alice.has_perm(
+                        '%s:blank' % PERM_151,
+                        SavedNote.objects.filter(pk__in=(open_row.pk, blank.pk)),
+                    ))
+                with self.assertNumQueries(1):
+                    self.assertTrue(alice.has_perm(
+                        '%s:blank' % PERM_151,
+                        SavedNote.objects.filter(pk=blank.pk),
+                    ))
+                with self.assertNumQueries(0):
+                    self.assertFalse(alice.has_perm(
+                        '%s:missing' % PERM_151, blank,
+                    ))
+                    self.assertFalse(alice.has_perm(
+                        '%s:blank' % PERM_151, SavedNote(status=None),
+                    ))
+                with self.assertNumQueries(1):
+                    self.assertFalse(checker.has_perm(
+                        dormant, '%s:blank' % PERM_151, blank,
+                    ))
+                with self.assertNumQueries(1):
+                    self.assertTrue(checker.has_perm(
+                        dormant, '%s:blank' % PERM_151, blank,
+                        skip_is_active=True,
+                    ))
+                # ``is_staff`` is SQL, so a non-staff user is one query.
+                # The old Python fold answered before the database.
+                with self.assertNumQueries(1):
+                    self.assertFalse(checker.has_perm(
+                        bob, '%s:staff_blank' % PERM_151, blank,
+                    ))
+                with self.assertNumQueries(1):
+                    self.assertTrue(checker.has_perm(
+                        alice, '%s:staff_blank' % PERM_151, blank,
+                    ))
+                with self.assertNumQueries(1):
+                    via = SavedNote.objects.permitted(
+                        dormant, PERM_151, conditions=('blank',),
+                        skip_is_active=True,
+                    ).filter(pk=blank.pk).exists()
+                self.assertTrue(via)
