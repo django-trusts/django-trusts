@@ -1,6 +1,6 @@
 # django-trusts
 
-![django-trusts badger mascot holding a green key](docs/source/_static/django-trusts-mascot.png)
+![django-trusts badger mascot holding a green key](https://raw.githubusercontent.com/django-trusts/django-trusts/master/docs/source/_static/django-trusts-mascot.png)
 
 [![Coverage](https://coveralls.io/repos/github/django-trusts/django-trusts/badge.svg?branch=dev)](https://coveralls.io/github/django-trusts/django-trusts?branch=dev)
 
