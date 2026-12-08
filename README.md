@@ -1,6 +1,6 @@
 # django-trusts
 
-![django-trusts badger mascot holding a green key](docs/source/_static/django-trusts-mascot.png)
+![django-trusts badger mascot holding a green key](https://raw.githubusercontent.com/django-trusts/django-trusts/master/docs/source/_static/django-trusts-mascot.png)
 
 [![Coverage](https://coveralls.io/repos/github/django-trusts/django-trusts/badge.svg?branch=dev)](https://coveralls.io/github/django-trusts/django-trusts?branch=dev)
 
@@ -37,13 +37,13 @@ named filters, object and queryset authorization, and inherited relationships.
 
 ## Other documents
 
-- [What's new](docs/source/whats-new.md)
-- [Security audit guide](docs/source/security-audit.md)
-- [Migration boundary](docs/source/migrates.md)
-- [Supported Python, Django, and database combinations](docs/dev/support-matrix.md)
-- [Development and contribution guide](docs/dev/development.md)
-- [Release runbook](docs/dev/releasing.md)
-- [BSD 2-Clause License](LICENSE)
+- [What's new](https://github.com/django-trusts/django-trusts/blob/master/docs/source/whats-new.md)
+- [Security audit guide](https://github.com/django-trusts/django-trusts/blob/master/docs/source/security-audit.md)
+- [Migration boundary](https://github.com/django-trusts/django-trusts/blob/master/docs/source/migrates.md)
+- [Supported Python, Django, and database combinations](https://github.com/django-trusts/django-trusts/blob/master/docs/dev/support-matrix.md)
+- [Development and contribution guide](https://github.com/django-trusts/django-trusts/blob/master/docs/dev/development.md)
+- [Release runbook](https://github.com/django-trusts/django-trusts/blob/master/docs/dev/releasing.md)
+- [BSD 2-Clause License](https://github.com/django-trusts/django-trusts/blob/master/LICENSE)
 
 ## Other repositories
 
