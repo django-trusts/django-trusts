@@ -19,7 +19,7 @@ from trusts.plan.hops import (
     path_text,
     resolved_hop,
 )
-from trusts.plan.predicates import bind_record_qs, bind_terminal
+from trusts.plan.predicates import bind_record_qs
 from trusts.errors import TrustsConfigurationError
 from trusts.plan.delegations import (
     _matched_delegation_q,

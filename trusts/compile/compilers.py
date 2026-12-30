@@ -18,11 +18,8 @@ from django.core.exceptions import AppRegistryNotReady, FieldDoesNotExist
 from django.db.models import Model, Q
 
 from trusts.plan.hops import (
-    concrete_model,
-    content_model,
     lookup_text,
     path_text,
-    require_instance,
     resolved_hop,
 )
 from trusts.compile.graph import (
@@ -73,7 +70,7 @@ from trusts.plan.conditions import (
     require_lowerable_operand,
     resolve_field_path,
 )
-from trusts.plan.relations import PlanQueryCompiler, RelationPlan, bind_checked_user
+from trusts.plan.relations import PlanQueryCompiler, RelationPlan
 from trusts.plan.walk import prove_walk_condition
 from trusts.plan.standards import (
     UserCondition,

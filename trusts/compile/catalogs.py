@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from django.contrib.auth.models import Permission
 from django.db import router
-from django.db.models import Model, Q, QuerySet
+from django.db.models import Model, QuerySet
 
 from trusts.errors import TrustsConfigurationError
 from trusts.utils import guard_conditions, parse_perm_code
