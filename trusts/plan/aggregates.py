@@ -6,7 +6,7 @@ from functools import reduce
 from operator import or_
 
 from django.db import router
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef
 from django.db.models.sql.constants import SINGLE
 
 from trusts.plan.rewrites import bind_once, bound_exists_query, strip_exists_marker
